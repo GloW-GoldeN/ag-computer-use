@@ -234,7 +234,7 @@ $root = New-Object System.Windows.Controls.Grid
 #
 # The stops are alpha 110 * (1 - d/depth) ** 1.8 sampled four times, which is
 # indistinguishable from the per-pixel curve at these depths.
-$borderDepth = [Math]::Round(56 * $unit)
+$borderDepth = [Math]::Round(26 * $unit)
 $ringGrid = New-Object System.Windows.Controls.Grid
 # Align the 4-edge glow to the primary monitor so all four edges (including
 # bottom and left on mixed-resolution dual-monitor setups) frame the screen cleanly.
