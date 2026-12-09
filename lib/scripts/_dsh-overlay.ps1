@@ -238,29 +238,29 @@ $borderDepth = [Math]::Round(56 * $unit)
 $ringGrid = New-Object System.Windows.Controls.Grid
 $global:DshOvRing = $ringGrid
 
-function New-EdgeBrush([double] $ax, [double] $ay, [double] $bx, [double] $by) {
+function New-EdgeBrush([double] $ax, [double] $ay, [double] $bx, [double] $by, [int] $r, [int] $g, [int] $b) {
     $br = New-Object System.Windows.Media.LinearGradientBrush
     $br.StartPoint = New-Object System.Windows.Point($ax, $ay)
     $br.EndPoint = New-Object System.Windows.Point($bx, $by)
-    # Antigravity aurora blue-violet screen-edge glow (inspired by GlowTones.Aurora).
     $stops = @(
-        @(0.00, 108,  96, 152, 255),
-        @(0.30,  58, 134, 134, 255),
-        @(0.65,  18, 162, 136, 255),
-        @(1.00,   0, 162, 136, 255)
+        @(0.00, 108),
+        @(0.32,  54),
+        @(0.68,  16),
+        @(1.00,   0)
     )
     foreach ($s in $stops) {
-        $gs = New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Color]::FromArgb([int] $s[1], [int] $s[2], [int] $s[3], [int] $s[4])), ([double] $s[0])
+        $gs = New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Color]::FromArgb([int] $s[1], $r, $g, $b)), ([double] $s[0])
         $br.GradientStops.Add($gs) | Out-Null
     }
     return $br
 }
 
+# Google 4-color screen-edge glow: Red (top), Blue (right), Green (bottom), Yellow (left).
 $edgeSpecs = @(
-    @('Stretch', 'Top',    (New-EdgeBrush 0 0 0 1)),
-    @('Stretch', 'Bottom', (New-EdgeBrush 0 1 0 0)),
-    @('Left',    'Stretch',(New-EdgeBrush 0 0 1 0)),
-    @('Right',   'Stretch',(New-EdgeBrush 1 0 0 0))
+    @('Stretch', 'Top',    (New-EdgeBrush 0 0 0 1 234  67  53)),
+    @('Stretch', 'Bottom', (New-EdgeBrush 0 1 0 0  52 168  83)),
+    @('Left',    'Stretch',(New-EdgeBrush 0 0 1 0 251 188   5)),
+    @('Right',   'Stretch',(New-EdgeBrush 1 0 0 0  66 133 244))
 )
 foreach ($spec in $edgeSpecs) {
     $strip = New-Object System.Windows.Shapes.Rectangle
@@ -341,38 +341,38 @@ $global:DshOvPanelHost = $panelHost
 
 $panel = New-Object System.Windows.Controls.Border
 $panel.CornerRadius = New-Object System.Windows.CornerRadius 26
-# Translucent frosted-gray glass gradient (top light catch -> smoked slate gray).
+# Frosted-gray glass surface with subtle translucent top catch-light.
 $panelBg = New-Object System.Windows.Media.LinearGradientBrush
 $panelBg.StartPoint = New-Object System.Windows.Point(0, 0)
 $panelBg.EndPoint = New-Object System.Windows.Point(0, 1)
-$panelBg.GradientStops.Add((New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Color]::FromArgb(192, 102, 108, 120)), 0.00)) | Out-Null
-$panelBg.GradientStops.Add((New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Color]::FromArgb(182, 72, 77, 88)), 0.42)) | Out-Null
-$panelBg.GradientStops.Add((New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Color]::FromArgb(196, 56, 60, 70)), 1.00)) | Out-Null
+$panelBg.GradientStops.Add((New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Color]::FromArgb(216, 104, 108, 118)), 0.00)) | Out-Null
+$panelBg.GradientStops.Add((New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Color]::FromArgb(208, 74, 78, 88)), 0.42)) | Out-Null
+$panelBg.GradientStops.Add((New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Color]::FromArgb(218, 58, 62, 72)), 1.00)) | Out-Null
 $panel.Background = $panelBg
 $panel.Padding = New-Object System.Windows.Thickness 15, 8, 17, 8
 $panel.HorizontalAlignment = 'Center'
 $panel.VerticalAlignment = 'Top'
 $panel.Margin = New-Object System.Windows.Thickness 0, 14, 0, 0
 
-# Soft breathing aurora-tinted glass halo.
+# Soft breathing Google-blue ambient halo behind the iridescent pill.
 $panelGlow = New-Object System.Windows.Media.Effects.DropShadowEffect
-$panelGlow.Color = [System.Windows.Media.Color]::FromRgb(142, 152, 255)
+$panelGlow.Color = [System.Windows.Media.Color]::FromRgb(66, 133, 244)
 $panelGlow.ShadowDepth = 0
-$panelGlow.BlurRadius = 18
-$panelGlow.Opacity = 0.38
+$panelGlow.BlurRadius = 20
+$panelGlow.Opacity = 0.48
 $panel.Effect = $panelGlow
 $global:DshOvPanelGlow = $panelGlow
 
-# Translucent frosted-glass rim with a gentle rotating aurora specular highlight.
+# Rotating Google 4-color iridescent border (Blue -> Red -> Yellow -> Green -> Blue).
 $edgeBrush = New-Object System.Windows.Media.LinearGradientBrush
 $edgeBrush.StartPoint = New-Object System.Windows.Point(0, 0)
 $edgeBrush.EndPoint = New-Object System.Windows.Point(1, 1)
 $edgeStops = @(
-    @(0.00, 105, 255, 255, 255),
-    @(0.34, 155, 166, 192, 255),
-    @(0.50, 240, 238, 232, 255),
-    @(0.66, 155, 192, 174, 255),
-    @(1.00, 105, 255, 255, 255)
+    @(0.00, 235,  66, 133, 244),
+    @(0.25, 240, 234,  67,  53),
+    @(0.50, 245, 251, 188,   5),
+    @(0.75, 240,  52, 168,  83),
+    @(1.00, 235,  66, 133, 244)
 )
 foreach ($s in $edgeStops) {
     $gs = New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Color]::FromArgb([int] $s[1], [int] $s[2], [int] $s[3], [int] $s[4])), ([double] $s[0])
@@ -385,7 +385,7 @@ $edgeSpin.Angle = 0
 $edgeBrush.RelativeTransform = $edgeSpin
 $global:DshOvEdgeSpin = $edgeSpin
 $panel.BorderBrush = $edgeBrush
-$panel.BorderThickness = New-Object System.Windows.Thickness 1.3
+$panel.BorderThickness = New-Object System.Windows.Thickness 2.2
 
 # ---- pill contents (left to right: badge, 2-line status, divider, Esc hint) ----
 $row = New-Object System.Windows.Controls.Grid
@@ -396,30 +396,53 @@ foreach ($w in @('Auto', 'Auto', 'Auto', 'Auto')) {
     $row.ColumnDefinitions.Add($col) | Out-Null
 }
 
-# Col 0: Antigravity / Gemini 4-point star icon inside a frosted luminous disc.
-$badgeSize = 26
+# Col 0: Google Gemini 4-color iridescent 4-point star inside a frosted glass disc.
+$badgeSize = 28
 $badge = New-Object System.Windows.Controls.Border
 $badge.Width = $badgeSize
 $badge.Height = $badgeSize
 $badge.CornerRadius = New-Object System.Windows.CornerRadius ($badgeSize / 2.0)
-$badge.Background = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromArgb(62, 206, 202, 255))
-$badge.BorderBrush = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromArgb(115, 236, 232, 255))
-$badge.BorderThickness = New-Object System.Windows.Thickness 1
+$badge.Background = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromArgb(72, 255, 255, 255))
+$badgeRim = New-Object System.Windows.Media.LinearGradientBrush
+$badgeRim.StartPoint = New-Object System.Windows.Point(0, 0)
+$badgeRim.EndPoint = New-Object System.Windows.Point(1, 1)
+$badgeRim.GradientStops.Add((New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Color]::FromArgb(190, 234,  67,  53)), 0.00)) | Out-Null
+$badgeRim.GradientStops.Add((New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Color]::FromArgb(190, 251, 188,   5)), 0.35)) | Out-Null
+$badgeRim.GradientStops.Add((New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Color]::FromArgb(190,  52, 168,  83)), 0.68)) | Out-Null
+$badgeRim.GradientStops.Add((New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Color]::FromArgb(190,  66, 133, 244)), 1.00)) | Out-Null
+$badge.BorderBrush = $badgeRim
+$badge.BorderThickness = New-Object System.Windows.Thickness 1.2
 $badge.Margin = New-Object System.Windows.Thickness 0, 0, 10, 0
 $badge.VerticalAlignment = 'Center'
+
+# 4-tip Google Gemini mesh gradient: Red (top), Yellow (left), Green (bottom), Blue (right/center).
+function New-CornerGlow([double] $cx, [double] $cy, [double] $rx, [double] $ry, [int] $r, [int] $g, [int] $b) {
+    $rb = New-Object System.Windows.Media.RadialGradientBrush
+    $rb.Center = New-Object System.Windows.Point($cx, $cy)
+    $rb.GradientOrigin = New-Object System.Windows.Point($cx, $cy)
+    $rb.RadiusX = $rx
+    $rb.RadiusY = $ry
+    $rb.GradientStops.Add((New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Color]::FromArgb(255, $r, $g, $b)), 0.00)) | Out-Null
+    $rb.GradientStops.Add((New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Color]::FromArgb(215, $r, $g, $b)), 0.42)) | Out-Null
+    $rb.GradientStops.Add((New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Color]::FromArgb(  0, $r, $g, $b)), 1.00)) | Out-Null
+    return $rb
+}
+$meshGroup = New-Object System.Windows.Media.DrawingGroup
+$meshRect = New-Object System.Windows.Media.RectangleGeometry (New-Object System.Windows.Rect(0, 0, 1, 1))
+$meshGroup.Children.Add((New-Object System.Windows.Media.GeometryDrawing (New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromRgb(66, 133, 244))), $null, $meshRect)) | Out-Null
+$meshGroup.Children.Add((New-Object System.Windows.Media.GeometryDrawing (New-CornerGlow 0.50 0.00 0.62 0.62 245  64  48), $null, $meshRect)) | Out-Null
+$meshGroup.Children.Add((New-Object System.Windows.Media.GeometryDrawing (New-CornerGlow 0.00 0.50 0.62 0.62 255 202   0), $null, $meshRect)) | Out-Null
+$meshGroup.Children.Add((New-Object System.Windows.Media.GeometryDrawing (New-CornerGlow 0.50 1.00 0.62 0.62  34 197  94), $null, $meshRect)) | Out-Null
+$meshGroup.Children.Add((New-Object System.Windows.Media.GeometryDrawing (New-CornerGlow 1.00 0.50 0.64 0.64  46 130 255), $null, $meshRect)) | Out-Null
+$sparkFill = New-Object System.Windows.Media.DrawingBrush $meshGroup
+$sparkFill.Stretch = 'Fill'
 
 $spark = New-Object System.Windows.Shapes.Path
 $spark.Data = [System.Windows.Media.Geometry]::Parse('M 10,0 C 10,6.2 13.8,10 20,10 C 13.8,10 10,13.8 10,20 C 10,13.8 6.2,10 0,10 C 6.2,10 10,6.2 10,0 Z')
 $spark.Stretch = 'Uniform'
-$sparkDim = 14.5
+$sparkDim = 18
 $spark.Width = $sparkDim
 $spark.Height = $sparkDim
-$sparkFill = New-Object System.Windows.Media.LinearGradientBrush
-$sparkFill.StartPoint = New-Object System.Windows.Point(0, 0)
-$sparkFill.EndPoint = New-Object System.Windows.Point(1, 1)
-$sparkFill.GradientStops.Add((New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Color]::FromRgb(132, 188, 255)), 0.0)) | Out-Null
-$sparkFill.GradientStops.Add((New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Color]::FromRgb(196, 162, 255)), 0.55)) | Out-Null
-$sparkFill.GradientStops.Add((New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Color]::FromRgb(242, 234, 255)), 1.0)) | Out-Null
 $spark.Fill = $sparkFill
 $badge.Child = $spark
 [System.Windows.Controls.Grid]::SetColumn($badge, 0)
