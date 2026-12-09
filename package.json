@@ -1,0 +1,17 @@
+{
+  "name": "ag-pilot",
+  "version": "0.1.0",
+  "description": "Windows desktop vision and automation MCP plugin for Antigravity, ported from momasiku/dsh-pilot.",
+  "license": "MIT",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.0"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

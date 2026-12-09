@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "desktop": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/src/server.js"
+      ],
+      "env": {
+        "AG_PILOT_DATA_DIR": "${PLUGIN_ROOT}/.cache"
+      }
+    }
+  }
+}

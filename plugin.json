@@ -1,0 +1,11 @@
+{
+  "name": "ag-pilot",
+  "displayName": "AG Pilot (Windows 桌面操控)",
+  "description": "移植自 momasiku/dsh-pilot 的 Windows 桌面视觉与自动化插件，提供截屏带坐标尺、控件树读取、键鼠单步与批量连招，以及 Esc 急停浮层。",
+  "version": "0.1.0",
+  "suggestedPrompts": [
+    "用 ag-pilot 列出当前打开的 Windows 窗口",
+    "用 ag-pilot 截取主屏幕画面并告诉我当前前台窗口是什么",
+    "用 ag-pilot 在记事本里输入一段测试文字"
+  ]
+}
