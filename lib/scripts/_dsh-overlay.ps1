@@ -141,7 +141,7 @@ try {
     if (Test-Path -LiteralPath $instFile) { $prev = [int](([System.IO.File]::ReadAllText($instFile)).Trim()) }
     if ($prev -gt 0 -and $prev -ne $PID) {
         $prevProc = Get-Process -Id $prev -ErrorAction SilentlyContinue
-        if ($null -ne $prevProc -and $prevProc.ProcessName -match 'powershell') {
+        if ($null -ne $prevProc -and $prevProc.ProcessName -match '^(powershell|pwsh)') {
             Log ("another overlay (pid " + $prev + ") owns this state dir; exiting")
             exit 0
         }
@@ -188,7 +188,12 @@ $coreThickness = [Math]::Max(6, [Math]::Round(8 * $unit))
 $glowThickness = [Math]::Max(18, [Math]::Round(36 * $unit))
 $blurRadius    = [Math]::Max(18, [Math]::Round(34 * $unit))
 $radius        = [Math]::Round(22 * $unit)
-$fontSize      = [Math]::Max(30, [Math]::Round(40 * $unit))
+# Keep the floating pill in crisp fixed WPF DIPs (Windows DPI already scales DIPs;
+# scaling by VirtualScreenHeight inflates the pill on 2K/multi-monitor setups).
+$titleFontSize = 14.5
+$subFontSize   = 11.8
+$hintFontSize  = 12.2
+$keyFontSize   = 11.5
 $spotD         = [Math]::Round(168 * $unit)
 $global:DshOvSpotD = $spotD
 $haloD         = [Math]::Round(58 * $unit)
@@ -229,30 +234,81 @@ $root = New-Object System.Windows.Controls.Grid
 #
 # The stops are alpha 110 * (1 - d/depth) ** 1.8 sampled four times, which is
 # indistinguishable from the per-pixel curve at these depths.
-$borderDepth = [Math]::Round(56 * $unit)
+$borderDepth = [Math]::Round(26 * $unit)
 $ringGrid = New-Object System.Windows.Controls.Grid
+# Align the 4-edge glow to the primary monitor so all four edges (including
+# bottom and left on mixed-resolution dual-monitor setups) frame the screen cleanly.
+$ringGrid.HorizontalAlignment = 'Left'
+$ringGrid.VerticalAlignment = 'Top'
+$ringGrid.Width = [System.Windows.SystemParameters]::PrimaryScreenWidth
+$ringGrid.Height = [System.Windows.SystemParameters]::PrimaryScreenHeight
+$ringGrid.Margin = New-Object System.Windows.Thickness (-$global:DshOvVsL), (-$global:DshOvVsT), 0, 0
 $global:DshOvRing = $ringGrid
 
-function New-EdgeBrush([double] $ax, [double] $ay, [double] $bx, [double] $by) {
+function New-DepthMask([double] $ax, [double] $ay, [double] $bx, [double] $by) {
+    $mask = New-Object System.Windows.Media.LinearGradientBrush
+    $mask.StartPoint = New-Object System.Windows.Point($ax, $ay)
+    $mask.EndPoint = New-Object System.Windows.Point($bx, $by)
+    foreach ($s in @(@(0.00, 92), @(0.28, 46), @(0.62, 14), @(1.00, 0))) {
+        $gs = New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Color]::FromArgb([int] $s[1], 255, 255, 255)), ([double] $s[0])
+        $mask.GradientStops.Add($gs) | Out-Null
+    }
+    return $mask
+}
+
+function New-FlowBrush([double] $ax, [double] $ay, [double] $bx, [double] $by, $colorStops) {
     $br = New-Object System.Windows.Media.LinearGradientBrush
     $br.StartPoint = New-Object System.Windows.Point($ax, $ay)
     $br.EndPoint = New-Object System.Windows.Point($bx, $by)
-    foreach ($pair in @(@(0.00, 110), @(0.35, 62), @(0.70, 20), @(1.00, 0))) {
-        $gs = New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Color]::FromArgb([int] $pair[1], 205, 242, 255)), ([double] $pair[0])
+    foreach ($s in $colorStops) {
+        $gs = New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Color]::FromRgb([int] $s[1], [int] $s[2], [int] $s[3])), ([double] $s[0])
         $br.GradientStops.Add($gs) | Out-Null
     }
     return $br
 }
 
+# Seamless Google 4-color aurora around all 4 edges: adjacent edges share the exact
+# same intermediate corner hue (Coral-Orange, Violet, Aqua-Teal, Lime-Gold) so
+# corners blend smoothly with zero hard seams.
+$topFill = New-FlowBrush 0 0 1 0 @(
+    @(0.00, 245, 134,  34),
+    @(0.18, 240,  94,  44),
+    @(0.50, 234,  67,  53),
+    @(0.82, 198,  84, 152),
+    @(1.00, 148, 102, 244)
+)
+$rightFill = New-FlowBrush 0 0 0 1 @(
+    @(0.00, 148, 102, 244),
+    @(0.18, 104, 118, 244),
+    @(0.50,  66, 133, 244),
+    @(0.82,  54, 150, 212),
+    @(1.00,  46, 162, 172)
+)
+$bottomFill = New-FlowBrush 0 0 1 0 @(
+    @(0.00, 156, 180,  40),
+    @(0.18, 104, 174,  62),
+    @(0.50,  52, 168,  83),
+    @(0.82,  48, 165, 130),
+    @(1.00,  46, 162, 172)
+)
+$leftFill = New-FlowBrush 0 0 0 1 @(
+    @(0.00, 245, 134,  34),
+    @(0.18, 248, 162,  18),
+    @(0.50, 251, 188,   5),
+    @(0.82, 206, 184,  22),
+    @(1.00, 156, 180,  40)
+)
+
 $edgeSpecs = @(
-    @('Stretch', 'Top',    (New-EdgeBrush 0 0 0 1)),
-    @('Stretch', 'Bottom', (New-EdgeBrush 0 1 0 0)),
-    @('Left',    'Stretch',(New-EdgeBrush 0 0 1 0)),
-    @('Right',   'Stretch',(New-EdgeBrush 1 0 0 0))
+    @('Stretch', 'Top',    $topFill,    (New-DepthMask 0 0 0 1)),
+    @('Stretch', 'Bottom', $bottomFill, (New-DepthMask 0 1 0 0)),
+    @('Left',    'Stretch',$leftFill,   (New-DepthMask 0 0 1 0)),
+    @('Right',   'Stretch',$rightFill,  (New-DepthMask 1 0 0 0))
 )
 foreach ($spec in $edgeSpecs) {
     $strip = New-Object System.Windows.Shapes.Rectangle
     $strip.Fill = $spec[2]
+    $strip.OpacityMask = $spec[3]
     $strip.HorizontalAlignment = $spec[0]
     $strip.VerticalAlignment = $spec[1]
     if ($spec[0] -eq 'Stretch') { $strip.Height = [Math]::Round($borderDepth) } else { $strip.Width = [Math]::Round($borderDepth) }
@@ -292,7 +348,7 @@ $auraStops = @(
     @(0.56, 90),  @(0.80, 26),  @(1.00, 0)
 )
 foreach ($pair in $auraStops) {
-    $gs = New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Color]::FromArgb([int] $pair[1], 185, 232, 255)), ([double] $pair[0])
+    $gs = New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Color]::FromArgb([int] $pair[1], 148, 154, 255)), ([double] $pair[0])
     $spotFill.GradientStops.Add($gs) | Out-Null
 }
 $spot.Fill = $spotFill
@@ -308,50 +364,66 @@ $haloWin.Add_SourceInitialized({
 $global:DshOvHaloWin = $haloWin
 
 
-# ---- caption panel -------------------------------------------------------
-# A dark plate behind the words, with the accent colour bleeding out of its edge
-# rather than a black drop shadow. Windows-MCP does the same thing and it is what
-# makes a notice look like it belongs ON the screen instead of floating over it.
-#
-# The two Chinese runs are built from UTF-8 bytes on purpose: this file lost its BOM
-# once and PowerShell 5.1 then read the literal as GBK, turning the caption into
-# mojibake. Bytes cannot be mis-decoded.
-# Windows-MCP sets its notice in Segoe UI Semibold with a Segoe UI hint. Same stack,
-# one weight down from Bold - Semibold is the weight Windows uses for its own captions,
-# and it is what stops the line from looking stamped on.
+# ---- caption pill (Antigravity dark-glass HUD style) ---------------------
+# Modeled after Antigravity's floating dark-ink control pill (#12161D surface,
+# aurora blue-violet accent, subtle glass border, two-line status + Esc keycap).
+# Chinese text is decoded from UTF-8 bytes so encoding never breaks regardless of BOM.
 $sans = New-Object System.Windows.Media.FontFamily('Segoe UI Variable Display, Segoe UI, Microsoft YaHei UI, Microsoft YaHei')
-$capLine1 = [byte[]]@(0x44,0x53,0x48,0x20,0xE6,0xAD,0xA3,0xE5,0x9C,0xA8,0xE6,0x93,0x8D,0xE4,0xBD,0x9C,0xE4,0xBD,0xA0,0xE7,0x9A,0x84,0xE7,0x94,0xB5,0xE8,0x84,0x91)
-$capLine2 = [byte[]]@(0xE5,0x8F,0x96,0xE6,0xB6,0x88)
+$capTitleBytes = [byte[]]@(0x41,0x6E,0x74,0x69,0x67,0x72,0x61,0x76,0x69,0x74,0x79,0x20,0xE6,0xAD,0xA3,0xE5,0x9C,0xA8,0xE6,0x93,0x8D,0xE4,0xBD,0x9C,0xE4,0xBD,0xA0,0xE7,0x9A,0x84,0xE7,0x94,0xB5,0xE8,0x84,0x91)
+$capSubBytes   = [byte[]]@(0xE6,0xA1,0x8C,0xE9,0x9D,0xA2,0xE8,0x87,0xAA,0xE5,0x8A,0xA8,0xE5,0x8C,0x96,0xE6,0x89,0xA7,0xE8,0xA1,0x8C,0xE4,0xB8,0xAD)
+$capLeadBytes  = [byte[]]@(0xE6,0x8C,0x89)
+$capTailBytes  = [byte[]]@(0xE5,0x81,0x9C,0xE6,0xAD,0xA2)
+
+# Align the pill container to the primary monitor so multi-monitor setups never
+# split the banner across the bezel between screens.
+$panelHost = New-Object System.Windows.Controls.Grid
+$panelHost.HorizontalAlignment = 'Left'
+$panelHost.VerticalAlignment = 'Top'
+$panelHost.Width = [System.Windows.SystemParameters]::PrimaryScreenWidth
+$panelHost.Margin = New-Object System.Windows.Thickness (-$global:DshOvVsL), (-$global:DshOvVsT), 0, 0
+$global:DshOvPanelHost = $panelHost
 
 $panel = New-Object System.Windows.Controls.Border
-$panel.CornerRadius = New-Object System.Windows.CornerRadius ([Math]::Round(20 * $unit))
-# A translucent blue, not a black plate: the desktop has to show through it or the
-# panel reads as a hole punched in the screen.
-$panelBg = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromArgb(140, 18, 74, 148))
+$panel.CornerRadius = New-Object System.Windows.CornerRadius 26
+# Frosted-gray glass surface with subtle translucent top catch-light.
+$panelBg = New-Object System.Windows.Media.LinearGradientBrush
+$panelBg.StartPoint = New-Object System.Windows.Point(0, 0)
+$panelBg.EndPoint = New-Object System.Windows.Point(0, 1)
+$panelBg.GradientStops.Add((New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Color]::FromArgb(216, 104, 108, 118)), 0.00)) | Out-Null
+$panelBg.GradientStops.Add((New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Color]::FromArgb(208, 74, 78, 88)), 0.42)) | Out-Null
+$panelBg.GradientStops.Add((New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Color]::FromArgb(218, 58, 62, 72)), 1.00)) | Out-Null
 $panel.Background = $panelBg
-$panel.Padding = New-Object System.Windows.Thickness ([Math]::Round(26 * $unit)), ([Math]::Round(12 * $unit)), ([Math]::Round(26 * $unit)), ([Math]::Round(14 * $unit))
+$panel.Padding = New-Object System.Windows.Thickness 15, 8, 17, 8
 $panel.HorizontalAlignment = 'Center'
 $panel.VerticalAlignment = 'Top'
-$panel.Margin = New-Object System.Windows.Thickness 0, ([Math]::Round(26 * $unit)), 0, 0
+$panel.Margin = New-Object System.Windows.Thickness 0, 14, 0, 0
 
-# The glow is the panel's own shadow, pulled straight out (ShadowDepth 0) and
-# tinted to the accent, so the plate dissolves into the screen edge of the frame.
+# Soft breathing Google-blue ambient halo behind the iridescent pill.
 $panelGlow = New-Object System.Windows.Media.Effects.DropShadowEffect
-$panelGlow.Color = [System.Windows.Media.Color]::FromRgb(120, 200, 255)
+$panelGlow.Color = [System.Windows.Media.Color]::FromRgb(66, 133, 244)
 $panelGlow.ShadowDepth = 0
-$panelGlow.BlurRadius = [Math]::Round(22 * $unit)
-$panelGlow.Opacity = 0.55
+$panelGlow.BlurRadius = 20
+$panelGlow.Opacity = 0.48
 $panel.Effect = $panelGlow
 $global:DshOvPanelGlow = $panelGlow
 
-# The plate's edge is a gradient that rotates, so a highlight travels around the
-# rounded border. Two passes of light - one bright core, one dim wake - read as a
-# sheen rather than as a spinner.
+# Rotating Google 4-color iridescent border with smooth intermediate bridge stops.
 $edgeBrush = New-Object System.Windows.Media.LinearGradientBrush
 $edgeBrush.StartPoint = New-Object System.Windows.Point(0, 0)
 $edgeBrush.EndPoint = New-Object System.Windows.Point(1, 1)
-foreach ($pair in @(@(0.00, 30), @(0.36, 120), @(0.50, 255), @(0.64, 120), @(1.00, 30))) {
-    $gs = New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Color]::FromArgb([int] $pair[1], 236, 249, 255)), ([double] $pair[0])
+$edgeStops = @(
+    @(0.000, 232,  66, 133, 244),
+    @(0.125, 235, 152, 100, 244),
+    @(0.250, 238, 234,  67,  53),
+    @(0.375, 240, 246, 136,  28),
+    @(0.500, 242, 251, 188,   5),
+    @(0.625, 238, 154, 178,  42),
+    @(0.750, 238,  52, 168,  83),
+    @(0.875, 235,  48, 156, 174),
+    @(1.000, 232,  66, 133, 244)
+)
+foreach ($s in $edgeStops) {
+    $gs = New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Color]::FromArgb([int] $s[1], [int] $s[2], [int] $s[3], [int] $s[4])), ([double] $s[0])
     $edgeBrush.GradientStops.Add($gs) | Out-Null
 }
 $edgeSpin = New-Object System.Windows.Media.RotateTransform
@@ -361,59 +433,151 @@ $edgeSpin.Angle = 0
 $edgeBrush.RelativeTransform = $edgeSpin
 $global:DshOvEdgeSpin = $edgeSpin
 $panel.BorderBrush = $edgeBrush
-$panel.BorderThickness = New-Object System.Windows.Thickness 2.6
+$panel.BorderThickness = New-Object System.Windows.Thickness 2.2
 
-# ---- the words on the plate ----------------------------------------------
+# ---- pill contents (left to right: badge, 2-line status, divider, Esc hint) ----
 $row = New-Object System.Windows.Controls.Grid
 $row.VerticalAlignment = 'Center'
-foreach ($w in @('Auto', 'Auto', 'Auto')) {
+foreach ($w in @('Auto', 'Auto', 'Auto', 'Auto')) {
     $col = New-Object System.Windows.Controls.ColumnDefinition
     $col.Width = New-Object System.Windows.GridLength(0, [System.Windows.GridUnitType]::$w)
     $row.ColumnDefinitions.Add($col) | Out-Null
 }
 
+# Col 0: Google Gemini 4-color iridescent 4-point star inside a frosted glass disc.
+$badgeSize = 28
+$badge = New-Object System.Windows.Controls.Border
+$badge.Width = $badgeSize
+$badge.Height = $badgeSize
+$badge.CornerRadius = New-Object System.Windows.CornerRadius ($badgeSize / 2.0)
+$badge.Background = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromArgb(72, 255, 255, 255))
+$badgeRim = New-Object System.Windows.Media.LinearGradientBrush
+$badgeRim.StartPoint = New-Object System.Windows.Point(0, 0)
+$badgeRim.EndPoint = New-Object System.Windows.Point(1, 1)
+$badgeRim.GradientStops.Add((New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Color]::FromArgb(190, 234,  67,  53)), 0.00)) | Out-Null
+$badgeRim.GradientStops.Add((New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Color]::FromArgb(190, 251, 188,   5)), 0.35)) | Out-Null
+$badgeRim.GradientStops.Add((New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Color]::FromArgb(190,  52, 168,  83)), 0.68)) | Out-Null
+$badgeRim.GradientStops.Add((New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Color]::FromArgb(190,  66, 133, 244)), 1.00)) | Out-Null
+$badge.BorderBrush = $badgeRim
+$badge.BorderThickness = New-Object System.Windows.Thickness 1.2
+$badge.Margin = New-Object System.Windows.Thickness 0, 0, 10, 0
+$badge.VerticalAlignment = 'Center'
+
+# 4-tip Google Gemini mesh gradient: Red (top), Yellow (left), Green (bottom), Blue (right/center).
+function New-CornerGlow([double] $cx, [double] $cy, [double] $rx, [double] $ry, [int] $r, [int] $g, [int] $b) {
+    $rb = New-Object System.Windows.Media.RadialGradientBrush
+    $rb.Center = New-Object System.Windows.Point($cx, $cy)
+    $rb.GradientOrigin = New-Object System.Windows.Point($cx, $cy)
+    $rb.RadiusX = $rx
+    $rb.RadiusY = $ry
+    $rb.GradientStops.Add((New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Color]::FromArgb(255, $r, $g, $b)), 0.00)) | Out-Null
+    $rb.GradientStops.Add((New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Color]::FromArgb(215, $r, $g, $b)), 0.42)) | Out-Null
+    $rb.GradientStops.Add((New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Color]::FromArgb(  0, $r, $g, $b)), 1.00)) | Out-Null
+    return $rb
+}
+$meshGroup = New-Object System.Windows.Media.DrawingGroup
+$meshRect = New-Object System.Windows.Media.RectangleGeometry (New-Object System.Windows.Rect(0, 0, 1, 1))
+$meshGroup.Children.Add((New-Object System.Windows.Media.GeometryDrawing (New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromRgb(66, 133, 244))), $null, $meshRect)) | Out-Null
+$meshGroup.Children.Add((New-Object System.Windows.Media.GeometryDrawing (New-CornerGlow 0.50 0.00 0.62 0.62 245  64  48), $null, $meshRect)) | Out-Null
+$meshGroup.Children.Add((New-Object System.Windows.Media.GeometryDrawing (New-CornerGlow 0.00 0.50 0.62 0.62 255 202   0), $null, $meshRect)) | Out-Null
+$meshGroup.Children.Add((New-Object System.Windows.Media.GeometryDrawing (New-CornerGlow 0.50 1.00 0.62 0.62  34 197  94), $null, $meshRect)) | Out-Null
+$meshGroup.Children.Add((New-Object System.Windows.Media.GeometryDrawing (New-CornerGlow 1.00 0.50 0.64 0.64  46 130 255), $null, $meshRect)) | Out-Null
+$sparkFill = New-Object System.Windows.Media.DrawingBrush $meshGroup
+$sparkFill.Stretch = 'Fill'
+
+$spark = New-Object System.Windows.Shapes.Path
+$spark.Data = [System.Windows.Media.Geometry]::Parse('M 10,0 C 10,6.2 13.8,10 20,10 C 13.8,10 10,13.8 10,20 C 10,13.8 6.2,10 0,10 C 6.2,10 10,6.2 10,0 Z')
+$spark.Stretch = 'Uniform'
+$sparkDim = 18
+$spark.Width = $sparkDim
+$spark.Height = $sparkDim
+$spark.Fill = $sparkFill
+$badge.Child = $spark
+[System.Windows.Controls.Grid]::SetColumn($badge, 0)
+$row.Children.Add($badge) | Out-Null
+
+# Col 1: Two-line status stack (Line 1 bright lavender-white + Line 2 silver-mist subtitle).
+$textStack = New-Object System.Windows.Controls.StackPanel
+$textStack.Orientation = 'Vertical'
+$textStack.VerticalAlignment = 'Center'
+
 $label = New-Object System.Windows.Controls.TextBlock
-$label.Text = [System.Text.Encoding]::UTF8.GetString($capLine1)
-$label.FontSize = $fontSize
+$label.Text = [System.Text.Encoding]::UTF8.GetString($capTitleBytes)
+$label.FontSize = $titleFontSize
 $label.FontFamily = $sans
 $label.FontWeight = [System.Windows.FontWeights]::SemiBold
-$label.Foreground = [System.Windows.Media.Brushes]::White
-$label.VerticalAlignment = 'Center'
-[System.Windows.Controls.Grid]::SetColumn($label, 0)
-$row.Children.Add($label) | Out-Null
+$label.Foreground = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromRgb(244, 240, 255))
+$textStack.Children.Add($label) | Out-Null
+
+$subLabel = New-Object System.Windows.Controls.TextBlock
+$subLabel.Text = [System.Text.Encoding]::UTF8.GetString($capSubBytes)
+$subLabel.FontSize = $subFontSize
+$subLabel.FontFamily = $sans
+$subLabel.FontWeight = [System.Windows.FontWeights]::Normal
+$subLabel.Foreground = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromRgb(212, 218, 228))
+$subLabel.Margin = New-Object System.Windows.Thickness 0, 1.5, 0, 0
+$textStack.Children.Add($subLabel) | Out-Null
+
+[System.Windows.Controls.Grid]::SetColumn($textStack, 1)
+$row.Children.Add($textStack) | Out-Null
+
+# Col 2: Hairline glass divider.
+$divider = New-Object System.Windows.Shapes.Rectangle
+$divider.Width = 1
+$divider.Height = 22
+$divider.Fill = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromArgb(72, 255, 255, 255))
+$divider.Margin = New-Object System.Windows.Thickness 13, 0, 12, 0
+$divider.VerticalAlignment = 'Center'
+[System.Windows.Controls.Grid]::SetColumn($divider, 2)
+$row.Children.Add($divider) | Out-Null
+
+# Col 3: "按 [Esc] 停止" compact glass keycap hint.
+$hintPanel = New-Object System.Windows.Controls.StackPanel
+$hintPanel.Orientation = 'Horizontal'
+$hintPanel.VerticalAlignment = 'Center'
+
+$mistBrush = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromRgb(216, 222, 232))
+$paperBrush = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromRgb(255, 255, 255))
+
+$leadText = New-Object System.Windows.Controls.TextBlock
+$leadText.Text = [System.Text.Encoding]::UTF8.GetString($capLeadBytes)
+$leadText.FontSize = $hintFontSize
+$leadText.FontFamily = $sans
+$leadText.Foreground = $mistBrush
+$leadText.VerticalAlignment = 'Center'
+$hintPanel.Children.Add($leadText) | Out-Null
 
 $keyWrap = New-Object System.Windows.Controls.Border
-$keyWrap.CornerRadius = New-Object System.Windows.CornerRadius ([Math]::Round(6 * $unit))
-$keyWrap.Background = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromArgb(170, 8, 34, 76))
-$keyWrap.BorderBrush = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromArgb(130, 255, 255, 255))
+$keyWrap.CornerRadius = New-Object System.Windows.CornerRadius 5
+$keyWrap.Background = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromArgb(130, 126, 132, 146))
+$keyWrap.BorderBrush = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromArgb(155, 255, 255, 255))
 $keyWrap.BorderThickness = New-Object System.Windows.Thickness 1
-$keyWrap.Padding = New-Object System.Windows.Thickness ([Math]::Round(9 * $unit)), ([Math]::Round(1 * $unit)), ([Math]::Round(9 * $unit)), ([Math]::Round(2 * $unit))
-$keyWrap.Margin = New-Object System.Windows.Thickness ([Math]::Round(16 * $unit)), 0, ([Math]::Round(10 * $unit)), 0
+$keyWrap.Padding = New-Object System.Windows.Thickness 6, 1.5, 6, 1.5
+$keyWrap.Margin = New-Object System.Windows.Thickness 5, 0, 5, 0
 $keyWrap.VerticalAlignment = 'Center'
-[System.Windows.Controls.Grid]::SetColumn($keyWrap, 1)
 $keyText = New-Object System.Windows.Controls.TextBlock
 $keyText.Text = 'Esc'
-$keyText.FontSize = [Math]::Round($fontSize * 0.82)
+$keyText.FontSize = $keyFontSize
 $keyText.FontFamily = $sans
 $keyText.FontWeight = [System.Windows.FontWeights]::SemiBold
-$keyText.Foreground = [System.Windows.Media.Brushes]::White
+$keyText.Foreground = $paperBrush
 $keyWrap.Child = $keyText
-$row.Children.Add($keyWrap) | Out-Null
+$hintPanel.Children.Add($keyWrap) | Out-Null
 
 $label2 = New-Object System.Windows.Controls.TextBlock
-$label2.Text = [System.Text.Encoding]::UTF8.GetString($capLine2)
-$label2.FontSize = $fontSize
+$label2.Text = [System.Text.Encoding]::UTF8.GetString($capTailBytes)
+$label2.FontSize = $hintFontSize
 $label2.FontFamily = $sans
-$label2.FontWeight = [System.Windows.FontWeights]::SemiBold
-$label2.Foreground = [System.Windows.Media.Brushes]::White
-$label2.Opacity = 0.82
+$label2.Foreground = $mistBrush
 $label2.VerticalAlignment = 'Center'
-[System.Windows.Controls.Grid]::SetColumn($label2, 2)
-$row.Children.Add($label2) | Out-Null
+$hintPanel.Children.Add($label2) | Out-Null
+
+[System.Windows.Controls.Grid]::SetColumn($hintPanel, 3)
+$row.Children.Add($hintPanel) | Out-Null
 
 $panel.Child = $row
-$global:DshOvPanel = $panel
-$root.Children.Add($panel) | Out-Null
+$panelHost.Children.Add($panel) | Out-Null
+$root.Children.Add($panelHost) | Out-Null
 $global:DshOvPanel = $panel
 $global:DshOvRow = $row
 
@@ -523,10 +687,21 @@ function Update-State {
             $vwNow = [System.Windows.SystemParameters]::VirtualScreenWidth
             $vhNow = [System.Windows.SystemParameters]::VirtualScreenHeight
             if ($window.Width -ne $vwNow -or $window.Height -ne $vhNow) {
+                $vsLNow = [System.Windows.SystemParameters]::VirtualScreenLeft
+                $vsTNow = [System.Windows.SystemParameters]::VirtualScreenTop
                 $window.Width = $vwNow
                 $window.Height = $vhNow
-                $window.Left = [System.Windows.SystemParameters]::VirtualScreenLeft
-                $window.Top = [System.Windows.SystemParameters]::VirtualScreenTop
+                $window.Left = $vsLNow
+                $window.Top = $vsTNow
+                if ($null -ne $global:DshOvPanelHost) {
+                    $global:DshOvPanelHost.Width = [System.Windows.SystemParameters]::PrimaryScreenWidth
+                    $global:DshOvPanelHost.Margin = New-Object System.Windows.Thickness (-$vsLNow), (-$vsTNow), 0, 0
+                }
+                if ($null -ne $global:DshOvRing) {
+                    $global:DshOvRing.Width = [System.Windows.SystemParameters]::PrimaryScreenWidth
+                    $global:DshOvRing.Height = [System.Windows.SystemParameters]::PrimaryScreenHeight
+                    $global:DshOvRing.Margin = New-Object System.Windows.Thickness (-$vsLNow), (-$vsTNow), 0, 0
+                }
                 Log ("refit " + $vwNow + "x" + $vhNow)
             }
         }
@@ -536,10 +711,21 @@ function Update-State {
             $w = [System.Windows.SystemParameters]::VirtualScreenWidth
             $h = [System.Windows.SystemParameters]::VirtualScreenHeight
             if ($window.Width -ne $w -or $window.Height -ne $h) {
-                $window.Left = [System.Windows.SystemParameters]::VirtualScreenLeft
-                $window.Top = [System.Windows.SystemParameters]::VirtualScreenTop
+                $vsLNow = [System.Windows.SystemParameters]::VirtualScreenLeft
+                $vsTNow = [System.Windows.SystemParameters]::VirtualScreenTop
+                $window.Left = $vsLNow
+                $window.Top = $vsTNow
                 $window.Width = $w
                 $window.Height = $h
+                if ($null -ne $global:DshOvPanelHost) {
+                    $global:DshOvPanelHost.Width = [System.Windows.SystemParameters]::PrimaryScreenWidth
+                    $global:DshOvPanelHost.Margin = New-Object System.Windows.Thickness (-$vsLNow), (-$vsTNow), 0, 0
+                }
+                if ($null -ne $global:DshOvRing) {
+                    $global:DshOvRing.Width = [System.Windows.SystemParameters]::PrimaryScreenWidth
+                    $global:DshOvRing.Height = [System.Windows.SystemParameters]::PrimaryScreenHeight
+                    $global:DshOvRing.Margin = New-Object System.Windows.Thickness (-$vsLNow), (-$vsTNow), 0, 0
+                }
             }
             $window.Show(); Enable-Hotkey
             $global:DshOvBreath = [Environment]::TickCount
