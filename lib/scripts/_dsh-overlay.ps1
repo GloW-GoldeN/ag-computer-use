@@ -188,10 +188,12 @@ $coreThickness = [Math]::Max(6, [Math]::Round(8 * $unit))
 $glowThickness = [Math]::Max(18, [Math]::Round(36 * $unit))
 $blurRadius    = [Math]::Max(18, [Math]::Round(34 * $unit))
 $radius        = [Math]::Round(22 * $unit)
-$titleFontSize = [Math]::Max(14, [Math]::Round(15.5 * $unit))
-$subFontSize   = [Math]::Max(11.5, [Math]::Round(12.2 * $unit))
-$hintFontSize  = [Math]::Max(11.5, [Math]::Round(12.5 * $unit))
-$keyFontSize   = [Math]::Max(11, [Math]::Round(11.8 * $unit))
+# Keep the floating pill in crisp fixed WPF DIPs (Windows DPI already scales DIPs;
+# scaling by VirtualScreenHeight inflates the pill on 2K/multi-monitor setups).
+$titleFontSize = 12.5
+$subFontSize   = 10.5
+$hintFontSize  = 11.0
+$keyFontSize   = 10.5
 $spotD         = [Math]::Round(168 * $unit)
 $global:DshOvSpotD = $spotD
 $haloD         = [Math]::Round(58 * $unit)
@@ -338,21 +340,21 @@ $panelHost.Margin = New-Object System.Windows.Thickness (-$global:DshOvVsL), (-$
 $global:DshOvPanelHost = $panelHost
 
 $panel = New-Object System.Windows.Controls.Border
-$panel.CornerRadius = New-Object System.Windows.CornerRadius ([Math]::Round(28 * $unit))
+$panel.CornerRadius = New-Object System.Windows.CornerRadius 22
 # Antigravity InkSurface (#12161D), slightly translucent so it floats cleanly over any window.
 $panelBg = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromArgb(232, 18, 22, 29))
 $panel.Background = $panelBg
-$panel.Padding = New-Object System.Windows.Thickness ([Math]::Round(15 * $unit)), ([Math]::Round(9 * $unit)), ([Math]::Round(18 * $unit)), ([Math]::Round(9 * $unit))
+$panel.Padding = New-Object System.Windows.Thickness 12, 6, 14, 6
 $panel.HorizontalAlignment = 'Center'
 $panel.VerticalAlignment = 'Top'
-$panel.Margin = New-Object System.Windows.Thickness 0, ([Math]::Round(18 * $unit)), 0, 0
+$panel.Margin = New-Object System.Windows.Thickness 0, 12, 0, 0
 
 # Soft breathing aurora-violet outer glow.
 $panelGlow = New-Object System.Windows.Media.Effects.DropShadowEffect
 $panelGlow.Color = [System.Windows.Media.Color]::FromRgb(136, 134, 255)
 $panelGlow.ShadowDepth = 0
-$panelGlow.BlurRadius = [Math]::Round(22 * $unit)
-$panelGlow.Opacity = 0.50
+$panelGlow.BlurRadius = 16
+$panelGlow.Opacity = 0.46
 $panel.Effect = $panelGlow
 $global:DshOvPanelGlow = $panelGlow
 
@@ -390,7 +392,7 @@ foreach ($w in @('Auto', 'Auto', 'Auto', 'Auto')) {
 }
 
 # Col 0: Antigravity / Gemini 4-point star icon inside a soft luminous disc.
-$badgeSize = [Math]::Max(26, [Math]::Round(30 * $unit))
+$badgeSize = 22
 $badge = New-Object System.Windows.Controls.Border
 $badge.Width = $badgeSize
 $badge.Height = $badgeSize
@@ -398,13 +400,13 @@ $badge.CornerRadius = New-Object System.Windows.CornerRadius ($badgeSize / 2.0)
 $badge.Background = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromArgb(40, 146, 138, 255))
 $badge.BorderBrush = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromArgb(72, 186, 174, 255))
 $badge.BorderThickness = New-Object System.Windows.Thickness 1
-$badge.Margin = New-Object System.Windows.Thickness 0, 0, ([Math]::Round(11 * $unit)), 0
+$badge.Margin = New-Object System.Windows.Thickness 0, 0, 9, 0
 $badge.VerticalAlignment = 'Center'
 
 $spark = New-Object System.Windows.Shapes.Path
 $spark.Data = [System.Windows.Media.Geometry]::Parse('M 10,0 C 10,6.2 13.8,10 20,10 C 13.8,10 10,13.8 10,20 C 10,13.8 6.2,10 0,10 C 6.2,10 10,6.2 10,0 Z')
 $spark.Stretch = 'Uniform'
-$sparkDim = [Math]::Max(14, [Math]::Round(16 * $unit))
+$sparkDim = 12
 $spark.Width = $sparkDim
 $spark.Height = $sparkDim
 $sparkFill = New-Object System.Windows.Media.LinearGradientBrush
@@ -437,7 +439,7 @@ $subLabel.FontSize = $subFontSize
 $subLabel.FontFamily = $sans
 $subLabel.FontWeight = [System.Windows.FontWeights]::Normal
 $subLabel.Foreground = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromRgb(169, 180, 192))
-$subLabel.Margin = New-Object System.Windows.Thickness 0, ([Math]::Round(1 * $unit)), 0, 0
+$subLabel.Margin = New-Object System.Windows.Thickness 0, 1, 0, 0
 $textStack.Children.Add($subLabel) | Out-Null
 
 [System.Windows.Controls.Grid]::SetColumn($textStack, 1)
@@ -446,9 +448,9 @@ $row.Children.Add($textStack) | Out-Null
 # Col 2: Hairline vertical divider (matching DesktopVisuals.Hud).
 $divider = New-Object System.Windows.Shapes.Rectangle
 $divider.Width = 1
-$divider.Height = [Math]::Max(20, [Math]::Round(24 * $unit))
+$divider.Height = 18
 $divider.Fill = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromArgb(44, 255, 255, 255))
-$divider.Margin = New-Object System.Windows.Thickness ([Math]::Round(16 * $unit)), 0, ([Math]::Round(14 * $unit)), 0
+$divider.Margin = New-Object System.Windows.Thickness 11, 0, 10, 0
 $divider.VerticalAlignment = 'Center'
 [System.Windows.Controls.Grid]::SetColumn($divider, 2)
 $row.Children.Add($divider) | Out-Null
@@ -470,12 +472,12 @@ $leadText.VerticalAlignment = 'Center'
 $hintPanel.Children.Add($leadText) | Out-Null
 
 $keyWrap = New-Object System.Windows.Controls.Border
-$keyWrap.CornerRadius = New-Object System.Windows.CornerRadius ([Math]::Round(5 * $unit))
+$keyWrap.CornerRadius = New-Object System.Windows.CornerRadius 4
 $keyWrap.Background = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromArgb(205, 28, 34, 44))
 $keyWrap.BorderBrush = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromArgb(115, 242, 245, 248))
 $keyWrap.BorderThickness = New-Object System.Windows.Thickness 1
-$keyWrap.Padding = New-Object System.Windows.Thickness ([Math]::Round(7 * $unit)), ([Math]::Round(2 * $unit)), ([Math]::Round(7 * $unit)), ([Math]::Round(2 * $unit))
-$keyWrap.Margin = New-Object System.Windows.Thickness ([Math]::Round(6 * $unit)), 0, ([Math]::Round(6 * $unit)), 0
+$keyWrap.Padding = New-Object System.Windows.Thickness 5, 1, 5, 1
+$keyWrap.Margin = New-Object System.Windows.Thickness 4, 0, 4, 0
 $keyWrap.VerticalAlignment = 'Center'
 $keyText = New-Object System.Windows.Controls.TextBlock
 $keyText.Text = 'Esc'
