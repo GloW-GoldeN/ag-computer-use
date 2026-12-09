@@ -236,35 +236,79 @@ $root = New-Object System.Windows.Controls.Grid
 # indistinguishable from the per-pixel curve at these depths.
 $borderDepth = [Math]::Round(56 * $unit)
 $ringGrid = New-Object System.Windows.Controls.Grid
+# Align the 4-edge glow to the primary monitor so all four edges (including
+# bottom and left on mixed-resolution dual-monitor setups) frame the screen cleanly.
+$ringGrid.HorizontalAlignment = 'Left'
+$ringGrid.VerticalAlignment = 'Top'
+$ringGrid.Width = [System.Windows.SystemParameters]::PrimaryScreenWidth
+$ringGrid.Height = [System.Windows.SystemParameters]::PrimaryScreenHeight
+$ringGrid.Margin = New-Object System.Windows.Thickness (-$global:DshOvVsL), (-$global:DshOvVsT), 0, 0
 $global:DshOvRing = $ringGrid
 
-function New-EdgeBrush([double] $ax, [double] $ay, [double] $bx, [double] $by, [int] $r, [int] $g, [int] $b) {
+function New-DepthMask([double] $ax, [double] $ay, [double] $bx, [double] $by) {
+    $mask = New-Object System.Windows.Media.LinearGradientBrush
+    $mask.StartPoint = New-Object System.Windows.Point($ax, $ay)
+    $mask.EndPoint = New-Object System.Windows.Point($bx, $by)
+    foreach ($s in @(@(0.00, 92), @(0.28, 46), @(0.62, 14), @(1.00, 0))) {
+        $gs = New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Color]::FromArgb([int] $s[1], 255, 255, 255)), ([double] $s[0])
+        $mask.GradientStops.Add($gs) | Out-Null
+    }
+    return $mask
+}
+
+function New-FlowBrush([double] $ax, [double] $ay, [double] $bx, [double] $by, $colorStops) {
     $br = New-Object System.Windows.Media.LinearGradientBrush
     $br.StartPoint = New-Object System.Windows.Point($ax, $ay)
     $br.EndPoint = New-Object System.Windows.Point($bx, $by)
-    $stops = @(
-        @(0.00, 108),
-        @(0.32,  54),
-        @(0.68,  16),
-        @(1.00,   0)
-    )
-    foreach ($s in $stops) {
-        $gs = New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Color]::FromArgb([int] $s[1], $r, $g, $b)), ([double] $s[0])
+    foreach ($s in $colorStops) {
+        $gs = New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Color]::FromRgb([int] $s[1], [int] $s[2], [int] $s[3])), ([double] $s[0])
         $br.GradientStops.Add($gs) | Out-Null
     }
     return $br
 }
 
-# Google 4-color screen-edge glow: Red (top), Blue (right), Green (bottom), Yellow (left).
+# Seamless Google 4-color aurora around all 4 edges: adjacent edges share the exact
+# same intermediate corner hue (Coral-Orange, Violet, Aqua-Teal, Lime-Gold) so
+# corners blend smoothly with zero hard seams.
+$topFill = New-FlowBrush 0 0 1 0 @(
+    @(0.00, 245, 134,  34),
+    @(0.18, 240,  94,  44),
+    @(0.50, 234,  67,  53),
+    @(0.82, 198,  84, 152),
+    @(1.00, 148, 102, 244)
+)
+$rightFill = New-FlowBrush 0 0 0 1 @(
+    @(0.00, 148, 102, 244),
+    @(0.18, 104, 118, 244),
+    @(0.50,  66, 133, 244),
+    @(0.82,  54, 150, 212),
+    @(1.00,  46, 162, 172)
+)
+$bottomFill = New-FlowBrush 0 0 1 0 @(
+    @(0.00, 156, 180,  40),
+    @(0.18, 104, 174,  62),
+    @(0.50,  52, 168,  83),
+    @(0.82,  48, 165, 130),
+    @(1.00,  46, 162, 172)
+)
+$leftFill = New-FlowBrush 0 0 0 1 @(
+    @(0.00, 245, 134,  34),
+    @(0.18, 248, 162,  18),
+    @(0.50, 251, 188,   5),
+    @(0.82, 206, 184,  22),
+    @(1.00, 156, 180,  40)
+)
+
 $edgeSpecs = @(
-    @('Stretch', 'Top',    (New-EdgeBrush 0 0 0 1 234  67  53)),
-    @('Stretch', 'Bottom', (New-EdgeBrush 0 1 0 0  52 168  83)),
-    @('Left',    'Stretch',(New-EdgeBrush 0 0 1 0 251 188   5)),
-    @('Right',   'Stretch',(New-EdgeBrush 1 0 0 0  66 133 244))
+    @('Stretch', 'Top',    $topFill,    (New-DepthMask 0 0 0 1)),
+    @('Stretch', 'Bottom', $bottomFill, (New-DepthMask 0 1 0 0)),
+    @('Left',    'Stretch',$leftFill,   (New-DepthMask 0 0 1 0)),
+    @('Right',   'Stretch',$rightFill,  (New-DepthMask 1 0 0 0))
 )
 foreach ($spec in $edgeSpecs) {
     $strip = New-Object System.Windows.Shapes.Rectangle
     $strip.Fill = $spec[2]
+    $strip.OpacityMask = $spec[3]
     $strip.HorizontalAlignment = $spec[0]
     $strip.VerticalAlignment = $spec[1]
     if ($spec[0] -eq 'Stretch') { $strip.Height = [Math]::Round($borderDepth) } else { $strip.Width = [Math]::Round($borderDepth) }
@@ -363,16 +407,20 @@ $panelGlow.Opacity = 0.48
 $panel.Effect = $panelGlow
 $global:DshOvPanelGlow = $panelGlow
 
-# Rotating Google 4-color iridescent border (Blue -> Red -> Yellow -> Green -> Blue).
+# Rotating Google 4-color iridescent border with smooth intermediate bridge stops.
 $edgeBrush = New-Object System.Windows.Media.LinearGradientBrush
 $edgeBrush.StartPoint = New-Object System.Windows.Point(0, 0)
 $edgeBrush.EndPoint = New-Object System.Windows.Point(1, 1)
 $edgeStops = @(
-    @(0.00, 235,  66, 133, 244),
-    @(0.25, 240, 234,  67,  53),
-    @(0.50, 245, 251, 188,   5),
-    @(0.75, 240,  52, 168,  83),
-    @(1.00, 235,  66, 133, 244)
+    @(0.000, 232,  66, 133, 244),
+    @(0.125, 235, 152, 100, 244),
+    @(0.250, 238, 234,  67,  53),
+    @(0.375, 240, 246, 136,  28),
+    @(0.500, 242, 251, 188,   5),
+    @(0.625, 238, 154, 178,  42),
+    @(0.750, 238,  52, 168,  83),
+    @(0.875, 235,  48, 156, 174),
+    @(1.000, 232,  66, 133, 244)
 )
 foreach ($s in $edgeStops) {
     $gs = New-Object System.Windows.Media.GradientStop ([System.Windows.Media.Color]::FromArgb([int] $s[1], [int] $s[2], [int] $s[3], [int] $s[4])), ([double] $s[0])
@@ -649,6 +697,11 @@ function Update-State {
                     $global:DshOvPanelHost.Width = [System.Windows.SystemParameters]::PrimaryScreenWidth
                     $global:DshOvPanelHost.Margin = New-Object System.Windows.Thickness (-$vsLNow), (-$vsTNow), 0, 0
                 }
+                if ($null -ne $global:DshOvRing) {
+                    $global:DshOvRing.Width = [System.Windows.SystemParameters]::PrimaryScreenWidth
+                    $global:DshOvRing.Height = [System.Windows.SystemParameters]::PrimaryScreenHeight
+                    $global:DshOvRing.Margin = New-Object System.Windows.Thickness (-$vsLNow), (-$vsTNow), 0, 0
+                }
                 Log ("refit " + $vwNow + "x" + $vhNow)
             }
         }
@@ -667,6 +720,11 @@ function Update-State {
                 if ($null -ne $global:DshOvPanelHost) {
                     $global:DshOvPanelHost.Width = [System.Windows.SystemParameters]::PrimaryScreenWidth
                     $global:DshOvPanelHost.Margin = New-Object System.Windows.Thickness (-$vsLNow), (-$vsTNow), 0, 0
+                }
+                if ($null -ne $global:DshOvRing) {
+                    $global:DshOvRing.Width = [System.Windows.SystemParameters]::PrimaryScreenWidth
+                    $global:DshOvRing.Height = [System.Windows.SystemParameters]::PrimaryScreenHeight
+                    $global:DshOvRing.Margin = New-Object System.Windows.Thickness (-$vsLNow), (-$vsTNow), 0, 0
                 }
             }
             $window.Show(); Enable-Hotkey
