@@ -95,20 +95,19 @@ function Get-Point([object] $x, [object] $y, [string] $what) {
     return @($px, $py)
 }
 
+function Invoke-SmoothMove([int] $toX, [int] $toY, [int] $minMs = 150, [int] $maxMs = 520) {
+    $completed = [DshInput]::SmoothMove($toX, $toY, $script:CancelFile, $minMs, $maxMs)
+    if (-not $completed) { Assert-Alive }
+}
+
 function Invoke-Drag([int] $fromX, [int] $fromY, [int] $toX, [int] $toY, [string] $button) {
-    $null = [DshInput]::SetCursorPos($fromX, $fromY)
-    Start-Sleep -Milliseconds 90
+    Invoke-SmoothMove $fromX $fromY
+    Start-Sleep -Milliseconds 70
     Assert-Alive
     [DshInput]::Button($button, $true)
     try {
-        $steps = 24
-        for ($i = 1; $i -le $steps; $i++) {
-            $x = [int] [math]::Round($fromX + (($toX - $fromX) * $i / $steps))
-            $y = [int] [math]::Round($fromY + (($toY - $fromY) * $i / $steps))
-            $null = [DshInput]::SetCursorPos($x, $y)
-            Start-Sleep -Milliseconds 18
-            if ($i % 4 -eq 0) { Assert-Alive }
-        }
+        Start-Sleep -Milliseconds 40
+        Invoke-SmoothMove $toX $toY 240 650
     } finally {
         # Never leave the left button latched down, even on abort.
         [DshInput]::Button($button, $false)
@@ -305,8 +304,8 @@ function Invoke-DshAction {
 switch ($action) {
     'click' {
         $point = Get-AnchoredPoint 'click'
-        $null = [DshInput]::SetCursorPos($point[0], $point[1])
-        Start-Sleep -Milliseconds 80
+        Invoke-SmoothMove $point[0] $point[1]
+        Start-Sleep -Milliseconds 50
         Assert-Alive
         Assert-TargetFocus
         [DshInput]::Button($button, $true)
@@ -315,8 +314,8 @@ switch ($action) {
     }
     'doubleClick' {
         $point = Get-AnchoredPoint 'doubleClick'
-        $null = [DshInput]::SetCursorPos($point[0], $point[1])
-        Start-Sleep -Milliseconds 80
+        Invoke-SmoothMove $point[0] $point[1]
+        Start-Sleep -Milliseconds 50
         Assert-Alive
         Assert-TargetFocus
         [DshInput]::Button($button, $true); Start-Sleep -Milliseconds 40; [DshInput]::Button($button, $false)
@@ -327,8 +326,8 @@ switch ($action) {
     }
     'rightClick' {
         $point = Get-AnchoredPoint 'rightClick'
-        $null = [DshInput]::SetCursorPos($point[0], $point[1])
-        Start-Sleep -Milliseconds 80
+        Invoke-SmoothMove $point[0] $point[1]
+        Start-Sleep -Milliseconds 50
         Assert-Alive
         Assert-TargetFocus
         [DshInput]::Button('right', $true)
@@ -337,8 +336,8 @@ switch ($action) {
     }
     'middleClick' {
         $point = Get-AnchoredPoint 'middleClick'
-        $null = [DshInput]::SetCursorPos($point[0], $point[1])
-        Start-Sleep -Milliseconds 80
+        Invoke-SmoothMove $point[0] $point[1]
+        Start-Sleep -Milliseconds 50
         Assert-Alive
         Assert-TargetFocus
         [DshInput]::Button('middle', $true)
@@ -347,9 +346,8 @@ switch ($action) {
     }
     'move' {
         $point = Get-AnchoredPoint 'move'
-        $null = [DshInput]::SetCursorPos($point[0], $point[1])
-        # The move is queued, so an immediate read can still return the previous
-        # position; wait (bounded) until the pointer is where the caller asked.
+        Invoke-SmoothMove $point[0] $point[1]
+        # Wait (bounded) until Windows confirms the final cursor coordinates.
         $moveDeadline = [DateTime]::UtcNow.AddMilliseconds(200)
         while ([DateTime]::UtcNow -lt $moveDeadline) {
             $reached = [DshInput]::Cursor()
@@ -373,8 +371,8 @@ switch ($action) {
         $hasPoint = ($null -ne (Get-Param 'x')) -and ($null -ne (Get-Param 'y'))
         if ($hasPoint) {
             $point = Get-Point (Get-Param 'x') (Get-Param 'y') 'scroll'
-            $null = [DshInput]::SetCursorPos($point[0], $point[1])
-            Start-Sleep -Milliseconds 60
+            Invoke-SmoothMove $point[0] $point[1]
+            Start-Sleep -Milliseconds 40
         }
         Assert-Alive
         Assert-TargetFocus

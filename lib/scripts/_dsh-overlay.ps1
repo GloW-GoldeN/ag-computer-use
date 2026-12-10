@@ -100,9 +100,22 @@ public class DshOvDpi {
 "@
 $null = [DshOvDpi]::Apply()
 
-Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
-Add-Type -TypeDefinition @"
+Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Drawing
+$ovCursorRefs = @('System.Drawing')
+if ($PSVersionTable.PSVersion.Major -ge 7) {
+    $ovCursorRefs = @('System.Drawing.Common', 'System.Drawing.Primitives', 'System.Threading')
+    foreach ($extraName in @('System.Private.Windows.GdiPlus', 'System.Private.Windows.Core')) {
+        try {
+            $asm = [System.Reflection.Assembly]::Load($extraName)
+            if ($null -ne $asm -and -not [string]::IsNullOrEmpty($asm.Location)) { $ovCursorRefs += $asm.Location }
+        } catch { }
+    }
+}
+Add-Type -ReferencedAssemblies $ovCursorRefs -TypeDefinition @"
 using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 public class DshOv {
     [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; }
@@ -115,6 +128,178 @@ public class DshOv {
     public static void ClickThrough(IntPtr h) {
         int ex = GetWindowLong(h, GWL_EXSTYLE);
         SetWindowLong(h, GWL_EXSTYLE, ex | 0x20 | 0x80 | 0x08000000);
+    }
+}
+
+// Temporary native Windows cursor swap during AI takeover (no registry edits;
+// SPI_SETCURSORS cleanly reloads the user's configured Windows cursor scheme).
+public static class DshOvCursor {
+    [StructLayout(LayoutKind.Sequential)]
+    struct IconInfo {
+        [MarshalAs(UnmanagedType.Bool)] public bool fIcon;
+        public uint xHotspot;
+        public uint yHotspot;
+        public IntPtr hbmMask;
+        public IntPtr hbmColor;
+    }
+    [DllImport("user32.dll", SetLastError = true)] static extern IntPtr CreateIconIndirect(ref IconInfo info);
+    [DllImport("user32.dll", SetLastError = true)] static extern bool SetSystemCursor(IntPtr cursor, uint id);
+    [DllImport("user32.dll")] static extern bool DestroyCursor(IntPtr cursor);
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+    [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint action, uint value, IntPtr data, uint flags);
+    [DllImport("gdi32.dll")] static extern IntPtr CreateBitmap(int w, int h, uint planes, uint bits, IntPtr data);
+    [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr obj);
+
+    static readonly object gate = new object();
+    static bool applied = false;
+    static bool hookRegistered = false;
+
+    static void EnsureExitHook() {
+        if (hookRegistered) return;
+        hookRegistered = true;
+        AppDomain.CurrentDomain.ProcessExit += delegate { Restore(); };
+    }
+
+    static void DrawDart(Graphics g, bool handAccent) {
+        // Slept futuristic Antigravity dart silhouette with Google 4-color iridescent face
+        // and a tiny Gemini 4-point sparkle badge so AI control is unmistakable at a glance.
+        using (var dart = new GraphicsPath()) {
+            dart.AddLine(3f, 2f, 25.5f, 14.2f);
+            dart.AddBezier(25.5f, 14.2f, 26.8f, 15.0f, 26.3f, 16.2f, 24.8f, 16.5f);
+            dart.AddLine(24.8f, 16.5f, 15.6f, 18.0f);
+            dart.AddLine(15.6f, 18.0f, 10.6f, 26.2f);
+            dart.AddBezier(10.6f, 26.2f, 9.7f, 27.5f, 8.5f, 27.0f, 8.1f, 25.5f);
+            dart.AddLine(8.1f, 25.5f, 3f, 2f);
+            dart.CloseFigure();
+
+            // Soft drop shadow for contrast on bright white pages.
+            var saved = g.Save();
+            g.TranslateTransform(0.9f, 1.3f);
+            using (var shadow = new SolidBrush(Color.FromArgb(115, 16, 20, 32))) g.FillPath(shadow, dart);
+            g.Restore(saved);
+
+            // Google 4-color iridescent gradient face (Red -> Yellow -> Green -> Blue).
+            using (var face = new LinearGradientBrush(new PointF(3f, 2f), new PointF(24f, 25f), Color.FromArgb(234, 67, 53), Color.FromArgb(66, 133, 244))) {
+                var cb = new ColorBlend(4);
+                cb.Positions = new float[] { 0.0f, 0.34f, 0.66f, 1.0f };
+                cb.Colors = new Color[] {
+                    Color.FromArgb(244, 67, 54),   // Google Red (tip)
+                    Color.FromArgb(251, 192, 16),  // Google Yellow
+                    Color.FromArgb(46, 188, 96),   // Google Green
+                    Color.FromArgb(56, 132, 255)   // Google Blue (right wing)
+                };
+                face.InterpolationColors = cb;
+                g.FillPath(face, dart);
+            }
+
+            // Frosted specular sheen on the upper-right blade for a glossy glass-dart look.
+            using (var facet = new SolidBrush(Color.FromArgb(72, 255, 255, 255))) {
+                g.FillPolygon(facet, new PointF[] { new PointF(3.5f, 2.8f), new PointF(24.2f, 15.2f), new PointF(15.2f, 17.6f) });
+            }
+
+            // Crisp dark-obsidian outer contour + subtle inner light rim.
+            using (var outer = new Pen(Color.FromArgb(245, 20, 24, 36), 1.6f)) {
+                outer.LineJoin = LineJoin.Round;
+                g.DrawPath(outer, dart);
+            }
+            using (var crease = new Pen(Color.FromArgb(130, 255, 255, 255), 0.75f)) {
+                g.DrawLine(crease, 4.4f, 3.8f, 15.2f, 17.4f);
+            }
+        }
+
+        // Tiny Gemini 4-point sparkle badge tucked in the bottom-right corner.
+        float sx = 23.2f, sy = 23.5f, r = handAccent ? 5.6f : 4.8f;
+        using (var star = new GraphicsPath()) {
+            star.AddBezier(sx, sy - r, sx, sy - r * 0.32f, sx + r * 0.32f, sy, sx + r, sy);
+            star.AddBezier(sx + r, sy, sx + r * 0.32f, sy, sx, sy + r * 0.32f, sx, sy + r);
+            star.AddBezier(sx, sy + r, sx, sy + r * 0.32f, sx - r * 0.32f, sy, sx - r, sy);
+            star.AddBezier(sx - r, sy, sx - r * 0.32f, sy, sx, sy - r * 0.32f, sx, sy - r);
+            star.CloseFigure();
+            using (var halo = new Pen(Color.FromArgb(220, 20, 24, 36), 1.8f)) {
+                halo.LineJoin = LineJoin.Round;
+                g.DrawPath(halo, star);
+            }
+            using (var fill = new SolidBrush(Color.FromArgb(255, 252, 252, 255))) {
+                g.FillPath(fill, star);
+            }
+        }
+    }
+
+    static void DrawIBeam(Graphics g) {
+        using (var beam = new GraphicsPath()) {
+            beam.AddLine(16f, 5f, 16f, 27f);
+            beam.StartFigure();
+            beam.AddBezier(11f, 4f, 14f, 4f, 16f, 5f, 16f, 7f);
+            beam.AddBezier(16f, 7f, 16f, 5f, 18f, 4f, 21f, 4f);
+            beam.StartFigure();
+            beam.AddBezier(11f, 28f, 14f, 28f, 16f, 27f, 16f, 25f);
+            beam.AddBezier(16f, 25f, 16f, 27f, 18f, 28f, 21f, 28f);
+            using (var outline = new Pen(Color.FromArgb(245, 20, 24, 36), 3.8f)) {
+                outline.StartCap = outline.EndCap = LineCap.Round;
+                g.DrawPath(outline, beam);
+            }
+            using (var face = new LinearGradientBrush(new PointF(16f, 4f), new PointF(16f, 28f), Color.FromArgb(66, 133, 244), Color.FromArgb(184, 146, 255)))
+            using (var pen = new Pen(face, 1.9f)) {
+                pen.StartCap = pen.EndCap = LineCap.Round;
+                g.DrawPath(pen, beam);
+            }
+        }
+    }
+
+    public static bool Apply() {
+        lock (gate) {
+            if (applied) return true;
+            EnsureExitHook();
+            try {
+                int baseSize = Math.Max(32, GetSystemMetrics(13));
+                int size = (int)Math.Round(baseSize * 1.15);
+                uint[] roles = new uint[] { 32512u, 32649u, 32513u, 32650u };
+                foreach (uint role in roles) {
+                    using (var bmp = new Bitmap(size, size, PixelFormat.Format32bppArgb)) {
+                        using (var g = Graphics.FromImage(bmp)) {
+                            g.Clear(Color.Transparent);
+                            g.SmoothingMode = SmoothingMode.AntiAlias;
+                            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                            g.ScaleTransform(size / 32f, size / 32f);
+                            if (role == 32513u) DrawIBeam(g);
+                            else DrawDart(g, role == 32649u);
+                        }
+                        IntPtr hColor = bmp.GetHbitmap(Color.Transparent);
+                        IntPtr hMask = CreateBitmap(size, size, 1, 1, IntPtr.Zero);
+                        IntPtr hCur = IntPtr.Zero;
+                        try {
+                            var info = new IconInfo();
+                            info.fIcon = false;
+                            info.xHotspot = (uint)Math.Round((role == 32513u ? 16f : 3f) * size / 32f);
+                            info.yHotspot = (uint)Math.Round((role == 32513u ? 16f : 2f) * size / 32f);
+                            info.hbmColor = hColor;
+                            info.hbmMask = hMask;
+                            hCur = CreateIconIndirect(ref info);
+                            if (hCur != IntPtr.Zero && SetSystemCursor(hCur, role)) {
+                                hCur = IntPtr.Zero; // Ownership transferred to Windows.
+                                applied = true;
+                            }
+                        } finally {
+                            if (hCur != IntPtr.Zero) DestroyCursor(hCur);
+                            if (hColor != IntPtr.Zero) DeleteObject(hColor);
+                            if (hMask != IntPtr.Zero) DeleteObject(hMask);
+                        }
+                    }
+                }
+                return applied;
+            } catch {
+                Restore();
+                return false;
+            }
+        }
+    }
+
+    public static void Restore() {
+        lock (gate) {
+            if (!applied) return;
+            try { SystemParametersInfo(0x0057u, 0u, IntPtr.Zero, 0u); } catch {}
+            applied = false;
+        }
     }
 }
 "@
@@ -604,6 +789,7 @@ function Stop-Takeover {
         try { [System.IO.File]::WriteAllText($global:DshOvCancelTarget, 'stop', [System.Text.Encoding]::UTF8) } catch { }
     }
     try { [System.IO.File]::WriteAllText($hitFile, (Get-Date).ToString('o'), [System.Text.Encoding]::UTF8) } catch { }
+    try { [DshOvCursor]::Restore() } catch { }
     if ($window.IsVisible) { $window.Hide(); Disable-Hotkey }
     $global:DshOvCancelTarget = ''
 }
@@ -728,6 +914,7 @@ function Update-State {
                 }
             }
             $window.Show(); Enable-Hotkey
+            try { $null = [DshOvCursor]::Apply() } catch { Log ('cursor apply error: ' + $_.Exception.Message) }
             $global:DshOvBreath = [Environment]::TickCount
             $global:DshOvRefit = 0
             # The halo is deliberately never shown (see Update-Halo).
@@ -765,6 +952,7 @@ function Update-State {
         $global:DshOvMissTicks++
         if ($global:DshOvMissTicks -lt 3) { return }
         $window.Hide()
+        try { [DshOvCursor]::Restore() } catch { }
         $global:DshOvMissTicks = 0
         Log 'hidden'
         if ($global:DshOvHaloWin.IsVisible) { $global:DshOvHaloWin.Hide() }
@@ -787,6 +975,7 @@ $window.Add_SourceInitialized({
 
 $haloWin.Add_Closed({ })
 $window.Add_Closed({
+    try { [DshOvCursor]::Restore() } catch { }
     if ($global:DshOvHaloWin.IsVisible) { $global:DshOvHaloWin.Close() }
     if ($global:DshOvHwnd -ne [IntPtr]::Zero) { [DshOv]::UnregisterHotKey($global:DshOvHwnd, 1) | Out-Null }
     # A closed WPF window can never be shown again, and this script drives
@@ -834,4 +1023,8 @@ $preHaloHwnd = $preHalo.EnsureHandle()
 # No startup Show/Hide: the handles already exist (EnsureHandle above), and showing
 # then hiding here races the timer's first real Show - the overlay would log two
 # shows for the first action, which is the flicker this scene is trying to remove.
-[System.Windows.Threading.Dispatcher]::Run()
+try {
+    [System.Windows.Threading.Dispatcher]::Run()
+} finally {
+    try { [DshOvCursor]::Restore() } catch { }
+}
