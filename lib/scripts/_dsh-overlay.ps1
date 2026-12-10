@@ -160,62 +160,82 @@ public static class DshOvCursor {
         AppDomain.CurrentDomain.ProcessExit += delegate { Restore(); };
     }
 
+    static LinearGradientBrush MakeGoogleBrush(PointF a, PointF b, int alpha) {
+        var br = new LinearGradientBrush(a, b, Color.FromArgb(alpha, 244, 67, 54), Color.FromArgb(alpha, 56, 132, 255));
+        var cb = new ColorBlend(4);
+        cb.Positions = new float[] { 0.0f, 0.34f, 0.66f, 1.0f };
+        cb.Colors = new Color[] {
+            Color.FromArgb(alpha, 248, 72, 58),    // Google Red
+            Color.FromArgb(alpha, 255, 198, 22),   // Google Yellow
+            Color.FromArgb(alpha, 46, 204, 104),   // Google Green
+            Color.FromArgb(alpha, 62, 138, 255)    // Google Blue
+        };
+        br.InterpolationColors = cb;
+        return br;
+    }
+
     static void DrawDart(Graphics g, bool handAccent) {
-        // Slept futuristic Antigravity dart silhouette with Google 4-color iridescent face
-        // and a tiny Gemini 4-point sparkle badge so AI control is unmistakable at a glance.
+        // 75% scaled Antigravity dart centered at tip (9, 9) inside a 48x48 canvas so
+        // the colorful outer rainbow glow blooms freely with zero bitmap edge clipping.
+        var rootState = g.Save();
+        g.TranslateTransform(9f, 9f);
+        g.ScaleTransform(0.89f, 0.89f);
+
         using (var dart = new GraphicsPath()) {
-            dart.AddLine(3f, 2f, 25.5f, 14.2f);
-            dart.AddBezier(25.5f, 14.2f, 26.8f, 15.0f, 26.3f, 16.2f, 24.8f, 16.5f);
-            dart.AddLine(24.8f, 16.5f, 15.6f, 18.0f);
-            dart.AddLine(15.6f, 18.0f, 10.6f, 26.2f);
-            dart.AddBezier(10.6f, 26.2f, 9.7f, 27.5f, 8.5f, 27.0f, 8.1f, 25.5f);
-            dart.AddLine(8.1f, 25.5f, 3f, 2f);
+            dart.AddLine(0f, 0f, 20.5f, 11.2f);
+            dart.AddBezier(20.5f, 11.2f, 21.7f, 11.9f, 21.3f, 13.0f, 19.9f, 13.3f);
+            dart.AddLine(19.9f, 13.3f, 11.6f, 14.6f);
+            dart.AddLine(11.6f, 14.6f, 7.0f, 22.0f);
+            dart.AddBezier(7.0f, 22.0f, 6.2f, 23.2f, 5.1f, 22.7f, 4.7f, 21.4f);
+            dart.AddLine(4.7f, 21.4f, 0f, 0f);
             dart.CloseFigure();
 
-            // Soft drop shadow for contrast on bright white pages.
-            var saved = g.Save();
-            g.TranslateTransform(0.9f, 1.3f);
-            using (var shadow = new SolidBrush(Color.FromArgb(115, 16, 20, 32))) g.FillPath(shadow, dart);
-            g.Restore(saved);
+            // Layered colorful Google 4-color outer glow wrapping the entire pointer.
+            float[] glowWidths = new float[] { 9.5f, 6.2f, 3.6f };
+            int[] glowAlphas   = new int[]   { 44,   92,   168  };
+            for (int i = 0; i < glowWidths.Length; i++) {
+                using (var gb = MakeGoogleBrush(new PointF(-2f, -2f), new PointF(22f, 23f), glowAlphas[i]))
+                using (var gp = new Pen(gb, glowWidths[i])) {
+                    gp.LineJoin = LineJoin.Round;
+                    gp.StartCap = gp.EndCap = LineCap.Round;
+                    g.DrawPath(gp, dart);
+                }
+            }
 
-            // Google 4-color iridescent gradient face (Red -> Yellow -> Green -> Blue).
-            using (var face = new LinearGradientBrush(new PointF(3f, 2f), new PointF(24f, 25f), Color.FromArgb(234, 67, 53), Color.FromArgb(66, 133, 244))) {
-                var cb = new ColorBlend(4);
-                cb.Positions = new float[] { 0.0f, 0.34f, 0.66f, 1.0f };
-                cb.Colors = new Color[] {
-                    Color.FromArgb(244, 67, 54),   // Google Red (tip)
-                    Color.FromArgb(251, 192, 16),  // Google Yellow
-                    Color.FromArgb(46, 188, 96),   // Google Green
-                    Color.FromArgb(56, 132, 255)   // Google Blue (right wing)
-                };
-                face.InterpolationColors = cb;
+            // Google 4-color iridescent gradient face.
+            using (var face = MakeGoogleBrush(new PointF(0f, 0f), new PointF(20f, 21f), 255)) {
                 g.FillPath(face, dart);
             }
 
-            // Frosted specular sheen on the upper-right blade for a glossy glass-dart look.
-            using (var facet = new SolidBrush(Color.FromArgb(72, 255, 255, 255))) {
-                g.FillPolygon(facet, new PointF[] { new PointF(3.5f, 2.8f), new PointF(24.2f, 15.2f), new PointF(15.2f, 17.6f) });
+            // Frosted specular sheen on the upper-right blade.
+            using (var facet = new SolidBrush(Color.FromArgb(78, 255, 255, 255))) {
+                g.FillPolygon(facet, new PointF[] { new PointF(0.6f, 0.7f), new PointF(19.6f, 12.1f), new PointF(11.2f, 14.2f) });
             }
 
-            // Crisp dark-obsidian outer contour + subtle inner light rim.
-            using (var outer = new Pen(Color.FromArgb(245, 20, 24, 36), 1.6f)) {
+            // Crisp dark-obsidian contour + delicate inner light ridge.
+            using (var outer = new Pen(Color.FromArgb(240, 20, 24, 36), 1.35f)) {
                 outer.LineJoin = LineJoin.Round;
                 g.DrawPath(outer, dart);
             }
-            using (var crease = new Pen(Color.FromArgb(130, 255, 255, 255), 0.75f)) {
-                g.DrawLine(crease, 4.4f, 3.8f, 15.2f, 17.4f);
+            using (var crease = new Pen(Color.FromArgb(145, 255, 255, 255), 0.7f)) {
+                g.DrawLine(crease, 1.4f, 1.7f, 11.2f, 14.0f);
             }
         }
 
-        // Tiny Gemini 4-point sparkle badge tucked in the bottom-right corner.
-        float sx = 23.2f, sy = 23.5f, r = handAccent ? 5.6f : 4.8f;
+        // Tiny glowing Gemini 4-point sparkle badge tucked in the bottom-right corner.
+        float sx = 18.8f, sy = 19.2f, r = handAccent ? 4.8f : 4.2f;
         using (var star = new GraphicsPath()) {
             star.AddBezier(sx, sy - r, sx, sy - r * 0.32f, sx + r * 0.32f, sy, sx + r, sy);
             star.AddBezier(sx + r, sy, sx + r * 0.32f, sy, sx, sy + r * 0.32f, sx, sy + r);
             star.AddBezier(sx, sy + r, sx, sy + r * 0.32f, sx - r * 0.32f, sy, sx - r, sy);
             star.AddBezier(sx - r, sy, sx - r * 0.32f, sy, sx, sy - r * 0.32f, sx, sy - r);
             star.CloseFigure();
-            using (var halo = new Pen(Color.FromArgb(220, 20, 24, 36), 1.8f)) {
+            using (var sg = MakeGoogleBrush(new PointF(sx - r, sy - r), new PointF(sx + r, sy + r), 140))
+            using (var sp = new Pen(sg, 3.2f)) {
+                sp.LineJoin = LineJoin.Round;
+                g.DrawPath(sp, star);
+            }
+            using (var halo = new Pen(Color.FromArgb(210, 20, 24, 36), 1.35f)) {
                 halo.LineJoin = LineJoin.Round;
                 g.DrawPath(halo, star);
             }
@@ -223,23 +243,31 @@ public static class DshOvCursor {
                 g.FillPath(fill, star);
             }
         }
+
+        g.Restore(rootState);
     }
 
     static void DrawIBeam(Graphics g) {
+        // 75% scaled I-beam centered at (24, 24) on the 48x48 canvas with soft colorful glow.
         using (var beam = new GraphicsPath()) {
-            beam.AddLine(16f, 5f, 16f, 27f);
+            beam.AddLine(24f, 15f, 24f, 33f);
             beam.StartFigure();
-            beam.AddBezier(11f, 4f, 14f, 4f, 16f, 5f, 16f, 7f);
-            beam.AddBezier(16f, 7f, 16f, 5f, 18f, 4f, 21f, 4f);
+            beam.AddBezier(20f, 14.2f, 22.4f, 14.2f, 24f, 15f, 24f, 16.5f);
+            beam.AddBezier(24f, 16.5f, 24f, 15f, 25.6f, 14.2f, 28f, 14.2f);
             beam.StartFigure();
-            beam.AddBezier(11f, 28f, 14f, 28f, 16f, 27f, 16f, 25f);
-            beam.AddBezier(16f, 25f, 16f, 27f, 18f, 28f, 21f, 28f);
-            using (var outline = new Pen(Color.FromArgb(245, 20, 24, 36), 3.8f)) {
+            beam.AddBezier(20f, 33.8f, 22.4f, 33.8f, 24f, 33f, 24f, 31.5f);
+            beam.AddBezier(24f, 31.5f, 24f, 33f, 25.6f, 33.8f, 28f, 33.8f);
+            using (var gb = MakeGoogleBrush(new PointF(20f, 14f), new PointF(28f, 34f), 95))
+            using (var glow = new Pen(gb, 6.2f)) {
+                glow.StartCap = glow.EndCap = LineCap.Round;
+                g.DrawPath(glow, beam);
+            }
+            using (var outline = new Pen(Color.FromArgb(240, 20, 24, 36), 3.2f)) {
                 outline.StartCap = outline.EndCap = LineCap.Round;
                 g.DrawPath(outline, beam);
             }
-            using (var face = new LinearGradientBrush(new PointF(16f, 4f), new PointF(16f, 28f), Color.FromArgb(66, 133, 244), Color.FromArgb(184, 146, 255)))
-            using (var pen = new Pen(face, 1.9f)) {
+            using (var face = MakeGoogleBrush(new PointF(24f, 14f), new PointF(24f, 34f), 255))
+            using (var pen = new Pen(face, 1.6f)) {
                 pen.StartCap = pen.EndCap = LineCap.Round;
                 g.DrawPath(pen, beam);
             }
@@ -252,7 +280,7 @@ public static class DshOvCursor {
             EnsureExitHook();
             try {
                 int baseSize = Math.Max(32, GetSystemMetrics(13));
-                int size = (int)Math.Round(baseSize * 1.15);
+                int size = (int)Math.Round(baseSize * 1.45);
                 uint[] roles = new uint[] { 32512u, 32649u, 32513u, 32650u };
                 foreach (uint role in roles) {
                     using (var bmp = new Bitmap(size, size, PixelFormat.Format32bppArgb)) {
@@ -260,7 +288,7 @@ public static class DshOvCursor {
                             g.Clear(Color.Transparent);
                             g.SmoothingMode = SmoothingMode.AntiAlias;
                             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                            g.ScaleTransform(size / 32f, size / 32f);
+                            g.ScaleTransform(size / 48f, size / 48f);
                             if (role == 32513u) DrawIBeam(g);
                             else DrawDart(g, role == 32649u);
                         }
@@ -270,8 +298,8 @@ public static class DshOvCursor {
                         try {
                             var info = new IconInfo();
                             info.fIcon = false;
-                            info.xHotspot = (uint)Math.Round((role == 32513u ? 16f : 3f) * size / 32f);
-                            info.yHotspot = (uint)Math.Round((role == 32513u ? 16f : 2f) * size / 32f);
+                            info.xHotspot = (uint)Math.Round((role == 32513u ? 24f : 9f) * size / 48f);
+                            info.yHotspot = (uint)Math.Round((role == 32513u ? 24f : 9f) * size / 48f);
                             info.hbmColor = hColor;
                             info.hbmMask = hMask;
                             hCur = CreateIconIndirect(ref info);
