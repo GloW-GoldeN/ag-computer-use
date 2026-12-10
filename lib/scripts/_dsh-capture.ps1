@@ -63,6 +63,16 @@ $foregroundMode = [bool] ($params.PSObject.Properties.Name -contains 'foreground
 $includeCursor = [bool] ($params.PSObject.Properties.Name -contains 'includeCursor' -and $params.includeCursor)
 $rulers = $true
 if ($params.PSObject.Properties.Name -contains 'rulers') { $rulers = [bool] $params.rulers }
+$maxWidth = 1280
+if ($params.PSObject.Properties.Name -contains 'maxWidth' -and $null -ne $params.maxWidth) {
+    $parsedMaxW = 0
+    if ([int]::TryParse(([string] $params.maxWidth), [ref] $parsedMaxW) -and $parsedMaxW -ge 0) { $maxWidth = $parsedMaxW }
+}
+$jpegQuality = 78
+if ($params.PSObject.Properties.Name -contains 'jpegQuality' -and $null -ne $params.jpegQuality) {
+    $parsedQ = 0
+    if ([int]::TryParse(([string] $params.jpegQuality), [ref] $parsedQ) -and $parsedQ -ge 30 -and $parsedQ -le 100) { $jpegQuality = $parsedQ }
+}
 
 
 # ------------------------------------------------------------ screen inventory
@@ -202,21 +212,46 @@ if (-not [string]::IsNullOrWhiteSpace($hwndRaw)) {
 
 # --------------------------------------------------------------------- capture
 Add-Type -AssemblyName System.Drawing
-$bitmap = New-Object System.Drawing.Bitmap($captureDip.Width, $captureDip.Height)
-$graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+$rawBitmap = New-Object System.Drawing.Bitmap($captureDip.Width, $captureDip.Height)
+$rawGraphics = [System.Drawing.Graphics]::FromImage($rawBitmap)
+$outBitmap = $null
+$outGraphics = $null
 $imageWidth = 0
 $imageHeight = 0
+$physicalWidth = $captureDip.Width
+$physicalHeight = $captureDip.Height
+$mimeType = 'image/png'
 try {
-    $graphics.CopyFromScreen($captureDip.X, $captureDip.Y, 0, 0, $bitmap.Size)
+    $rawGraphics.CopyFromScreen($captureDip.X, $captureDip.Y, 0, 0, $rawBitmap.Size)
+
+    # Smart downscale for dramatically smaller payload & faster encoding/vision inference.
+    # Rulers and cursor crosshair are drawn AFTER downscaling so labels stay razor-sharp
+    # and still show exact physical screen coordinates directly passable to actions.
+    $downRatio = 1.0
+    if ($maxWidth -gt 0 -and $rawBitmap.Width -gt $maxWidth) {
+        $downRatio = [double] $maxWidth / [double] $rawBitmap.Width
+        $targetW = $maxWidth
+        $targetH = [Math]::Max(1, [int] [Math]::Round($rawBitmap.Height * $downRatio))
+        $outBitmap = New-Object System.Drawing.Bitmap($targetW, $targetH)
+        $outGraphics = [System.Drawing.Graphics]::FromImage($outBitmap)
+        $outGraphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+        $outGraphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+        $outGraphics.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+        $outGraphics.DrawImage($rawBitmap, 0, 0, $targetW, $targetH)
+    } else {
+        $outBitmap = $rawBitmap
+        $outGraphics = $rawGraphics
+    }
+
     if ($includeCursor) {
         try {
             $cursor = [DshProbe]::Cursor()
-            $cx = $cursor.X - $captureDip.X
-            $cy = $cursor.Y - $captureDip.Y
-            if ($cx -ge 0 -and $cy -ge 0 -and $cx -lt $bitmap.Width -and $cy -lt $bitmap.Height) {
+            $cx = [int] [Math]::Round(($cursor.X - $captureDip.X) * $downRatio)
+            $cy = [int] [Math]::Round(($cursor.Y - $captureDip.Y) * $downRatio)
+            if ($cx -ge 0 -and $cy -ge 0 -and $cx -lt $outBitmap.Width -and $cy -lt $outBitmap.Height) {
                 $pen = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(255, 255, 0, 0)), 2
-                $graphics.DrawLine($pen, ($cx - 14), $cy, ($cx + 14), $cy)
-                $graphics.DrawLine($pen, $cx, ($cy - 14), $cx, ($cy + 14))
+                $outGraphics.DrawLine($pen, ($cx - 10), $cy, ($cx + 10), $cy)
+                $outGraphics.DrawLine($pen, $cx, ($cy - 10), $cx, ($cy + 10))
                 $pen.Dispose()
             }
         } catch {
@@ -224,34 +259,32 @@ try {
         }
     }
     if ($rulers) {
-        # Coordinate rulers: ticks every $rulerStep pixels along the top and left
-        # edge, each labelled with the SCREEN coordinate it sits at (capture origin
-        # plus the local offset). The model can then read a position straight off
-        # the image instead of counting pixels, which also survives any later
-        # downscaling by the attachment store - the ratio in the envelope says what
-        # the labels have to be multiplied by.
+        # Coordinate rulers: ticks every $rulerStep PHYSICAL pixels along top & left edge,
+        # drawn at post-scale crisp resolution so labels stay legible at any downscale.
         try {
-            $rulerStep = if ($bitmap.Width -ge 800) { 200 } else { 100 }
-            $font = New-Object System.Drawing.Font('Segoe UI', 11, [System.Drawing.FontStyle]::Bold)
+            $rulerStep = if ($physicalWidth -ge 800) { 200 } else { 100 }
+            $font = New-Object System.Drawing.Font('Segoe UI', 10, [System.Drawing.FontStyle]::Bold)
             $ink = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 255, 64, 64))
-            $shadow = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(200, 0, 0, 0))
-            $tick = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(170, 255, 64, 64)), 1
+            $shadow = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(215, 0, 0, 0))
+            $tick = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(190, 255, 64, 64)), 1
             try {
-                for ($x = $rulerStep; $x -lt $bitmap.Width; $x += $rulerStep) {
-                    $graphics.DrawLine($tick, $x, 0, $x, 10)
-                    $label = [string] ([int] $captureDip.X + $x)
-                    $graphics.DrawString($label, $font, $shadow, ($x + 2), 13)
-                    $graphics.DrawString($label, $font, $ink, ($x + 1), 12)
+                for ($xPhys = $rulerStep; $xPhys -lt $physicalWidth; $xPhys += $rulerStep) {
+                    $xDraw = [int] [Math]::Round($xPhys * $downRatio)
+                    $outGraphics.DrawLine($tick, $xDraw, 0, $xDraw, 8)
+                    $label = [string] ([int] $captureDip.X + $xPhys)
+                    $outGraphics.DrawString($label, $font, $shadow, ($xDraw + 2), 10)
+                    $outGraphics.DrawString($label, $font, $ink, ($xDraw + 1), 9)
                 }
-                for ($y = $rulerStep; $y -lt $bitmap.Height; $y += $rulerStep) {
-                    $graphics.DrawLine($tick, 0, $y, 10, $y)
-                    $label = [string] ([int] $captureDip.Y + $y)
-                    $graphics.DrawString($label, $font, $shadow, 13, ($y + 2))
-                    $graphics.DrawString($label, $font, $ink, 12, ($y + 1))
+                for ($yPhys = $rulerStep; $yPhys -lt $physicalHeight; $yPhys += $rulerStep) {
+                    $yDraw = [int] [Math]::Round($yPhys * $downRatio)
+                    $outGraphics.DrawLine($tick, 0, $yDraw, 8, $yDraw)
+                    $label = [string] ([int] $captureDip.Y + $yPhys)
+                    $outGraphics.DrawString($label, $font, $shadow, 10, ($yDraw + 2))
+                    $outGraphics.DrawString($label, $font, $ink, 9, ($yDraw + 1))
                 }
                 $originLabel = ('origin {0},{1}  step {2}' -f [int] $captureDip.X, [int] $captureDip.Y, $rulerStep)
-                $graphics.DrawString($originLabel, $font, $shadow, 15, 30)
-                $graphics.DrawString($originLabel, $font, $ink, 14, 29)
+                $outGraphics.DrawString($originLabel, $font, $shadow, 12, 24)
+                $outGraphics.DrawString($originLabel, $font, $ink, 11, 23)
             } finally {
                 $tick.Dispose()
                 $font.Dispose()
@@ -266,21 +299,38 @@ try {
     if (-not [string]::IsNullOrEmpty($directory) -and -not (Test-Path -LiteralPath $directory)) {
         $null = New-Item -ItemType Directory -Path $directory -Force
     }
-    $bitmap.Save($outPath, [System.Drawing.Imaging.ImageFormat]::Png)
-    $imageWidth = $bitmap.Width
-    $imageHeight = $bitmap.Height
+    if ($outPath -match '\.(jpg|jpeg)$') {
+        $jpegCodec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1
+        if ($null -ne $jpegCodec) {
+            $encParams = New-Object System.Drawing.Imaging.EncoderParameters(1)
+            $encParams.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long] $jpegQuality)
+            try {
+                $outBitmap.Save($outPath, $jpegCodec, $encParams)
+                $mimeType = 'image/jpeg'
+            } finally {
+                $encParams.Dispose()
+            }
+        } else {
+            $outBitmap.Save($outPath, [System.Drawing.Imaging.ImageFormat]::Png)
+        }
+    } else {
+        $outBitmap.Save($outPath, [System.Drawing.Imaging.ImageFormat]::Png)
+    }
+    $imageWidth = $outBitmap.Width
+    $imageHeight = $outBitmap.Height
 } catch {
     Write-ProbeError "screen capture failed: $($_.Exception.Message)"
 } finally {
-    $graphics.Dispose()
-    $bitmap.Dispose()
+    if ($null -ne $outGraphics -and -not [object]::ReferenceEquals($outGraphics, $rawGraphics)) { $outGraphics.Dispose() }
+    if ($null -ne $outBitmap -and -not [object]::ReferenceEquals($outBitmap, $rawBitmap)) { $outBitmap.Dispose() }
+    $rawGraphics.Dispose()
+    $rawBitmap.Dispose()
 }
 
-# DIP -> physical. Both the capture rect and the DIP screen rect come from the
-# same monitor, so the ratio is the monitor's real scale factor.
-if ($captureDip.Width -gt 0) { $scale = [math]::Round(($imageWidth / $captureDip.Width), 4) } else { $scale = 1 }
-$originX = [int] [math]::Round($captureDip.X * $scale)
-$originY = [int] [math]::Round($captureDip.Y * $scale)
+# Physical screen coordinates (originX, originY) and downscale ratio.
+$scale = if ($imageWidth -gt 0) { [math]::Round(($physicalWidth / $imageWidth), 4) } else { 1 }
+$originX = [int] $captureDip.X
+$originY = [int] $captureDip.Y
 
 # ------------------------------------------------------------------- foreground
 $foreground = ConvertTo-WindowInfo ([DshProbe]::GetForegroundWindow()) $true
@@ -306,6 +356,9 @@ $result = [ordered]@{
     kind             = $kind
     imageWidth       = $imageWidth
     imageHeight      = $imageHeight
+    physicalWidth    = $physicalWidth
+    physicalHeight   = $physicalHeight
+    mimeType         = $mimeType
     originX          = $originX
     originY          = $originY
     scale            = $scale

@@ -95,24 +95,24 @@ function Get-Point([object] $x, [object] $y, [string] $what) {
     return @($px, $py)
 }
 
-function Invoke-SmoothMove([int] $toX, [int] $toY, [int] $minMs = 150, [int] $maxMs = 520) {
+function Invoke-SmoothMove([int] $toX, [int] $toY, [int] $minMs = 95, [int] $maxMs = 280) {
     $completed = [DshInput]::SmoothMove($toX, $toY, $script:CancelFile, $minMs, $maxMs)
     if (-not $completed) { Assert-Alive }
 }
 
 function Invoke-Drag([int] $fromX, [int] $fromY, [int] $toX, [int] $toY, [string] $button) {
     Invoke-SmoothMove $fromX $fromY
-    Start-Sleep -Milliseconds 70
+    Start-Sleep -Milliseconds 40
     Assert-Alive
     [DshInput]::Button($button, $true)
     try {
-        Start-Sleep -Milliseconds 40
-        Invoke-SmoothMove $toX $toY 240 650
+        Start-Sleep -Milliseconds 30
+        Invoke-SmoothMove $toX $toY 180 450
     } finally {
         # Never leave the left button latched down, even on abort.
         [DshInput]::Button($button, $false)
     }
-    Start-Sleep -Milliseconds 90
+    Start-Sleep -Milliseconds 50
 }
 
 function Get-KeySequence([string] $spec) {
@@ -305,43 +305,43 @@ switch ($action) {
     'click' {
         $point = Get-AnchoredPoint 'click'
         Invoke-SmoothMove $point[0] $point[1]
-        Start-Sleep -Milliseconds 50
+        Start-Sleep -Milliseconds 20
         Assert-Alive
         Assert-TargetFocus
         [DshInput]::Button($button, $true)
-        Start-Sleep -Milliseconds 45
+        Start-Sleep -Milliseconds 25
         [DshInput]::Button($button, $false)
     }
     'doubleClick' {
         $point = Get-AnchoredPoint 'doubleClick'
         Invoke-SmoothMove $point[0] $point[1]
-        Start-Sleep -Milliseconds 50
+        Start-Sleep -Milliseconds 20
         Assert-Alive
         Assert-TargetFocus
-        [DshInput]::Button($button, $true); Start-Sleep -Milliseconds 40; [DshInput]::Button($button, $false)
-        Start-Sleep -Milliseconds 70
+        [DshInput]::Button($button, $true); Start-Sleep -Milliseconds 25; [DshInput]::Button($button, $false)
+        Start-Sleep -Milliseconds 45
         Assert-Alive
         Assert-TargetFocus
-        [DshInput]::Button($button, $true); Start-Sleep -Milliseconds 40; [DshInput]::Button($button, $false)
+        [DshInput]::Button($button, $true); Start-Sleep -Milliseconds 25; [DshInput]::Button($button, $false)
     }
     'rightClick' {
         $point = Get-AnchoredPoint 'rightClick'
         Invoke-SmoothMove $point[0] $point[1]
-        Start-Sleep -Milliseconds 50
+        Start-Sleep -Milliseconds 20
         Assert-Alive
         Assert-TargetFocus
         [DshInput]::Button('right', $true)
-        Start-Sleep -Milliseconds 45
+        Start-Sleep -Milliseconds 25
         [DshInput]::Button('right', $false)
     }
     'middleClick' {
         $point = Get-AnchoredPoint 'middleClick'
         Invoke-SmoothMove $point[0] $point[1]
-        Start-Sleep -Milliseconds 50
+        Start-Sleep -Milliseconds 20
         Assert-Alive
         Assert-TargetFocus
         [DshInput]::Button('middle', $true)
-        Start-Sleep -Milliseconds 45
+        Start-Sleep -Milliseconds 25
         [DshInput]::Button('middle', $false)
     }
     'move' {
@@ -372,7 +372,7 @@ switch ($action) {
         if ($hasPoint) {
             $point = Get-Point (Get-Param 'x') (Get-Param 'y') 'scroll'
             Invoke-SmoothMove $point[0] $point[1]
-            Start-Sleep -Milliseconds 40
+            Start-Sleep -Milliseconds 20
         }
         Assert-Alive
         Assert-TargetFocus
@@ -482,7 +482,7 @@ switch ($action) {
             $target = $script:TargetHwnd
             $label = "hwnd $($script:TargetHwndText)"
             $null = [DshInput]::ForceForeground($target)
-            Start-Sleep -Milliseconds 220
+            Start-Sleep -Milliseconds 120
         } else {
             if ([string]::IsNullOrWhiteSpace($windowTitle)) { Write-ActionError 'focus requires a title, or an hwnd' }
             $needle = (Remove-ZeroWidth $windowTitle).ToLowerInvariant()
@@ -508,7 +508,7 @@ switch ($action) {
             if ($target -eq [IntPtr]::Zero) { Write-ActionError "no visible top-level window matches '$windowTitle'; pass an hwnd if the window is hidden to the tray" }
             $label = "'" + [DshInput]::WindowTitle($target) + "'"
             $null = [DshInput]::Activate($target)
-            Start-Sleep -Milliseconds 220
+            Start-Sleep -Milliseconds 120
         }
 
         # Ask the desktop, not the API. SetForegroundWindow is documented to be

@@ -28,11 +28,13 @@ function envBool(name, fallback) {
 const config = {
 	captureRetention: envInt('AG_PILOT_CAPTURE_RETENTION', 30),
 	timeoutMs: envInt('AG_PILOT_TIMEOUT_MS', 20000),
-	settleMs: envInt('AG_PILOT_SETTLE_MS', 750),
-	stepSettleMs: envInt('AG_PILOT_STEP_SETTLE_MS', 120),
+	settleMs: envInt('AG_PILOT_SETTLE_MS', 250),
+	stepSettleMs: envInt('AG_PILOT_STEP_SETTLE_MS', 45),
 	maxSequenceSteps: envInt('AG_PILOT_MAX_SEQUENCE_STEPS', 24),
 	useWorker: envBool('AG_PILOT_USE_WORKER', true),
 	rulers: envBool('AG_PILOT_RULERS', true),
+	maxCaptureWidth: envInt('AG_PILOT_MAX_WIDTH', 1280),
+	jpegQuality: envInt('AG_PILOT_JPEG_QUALITY', 78),
 	takeover: envBool('AG_PILOT_TAKEOVER', true),
 	takeoverLeadMs: envInt('AG_PILOT_TAKEOVER_LEAD_MS', 1500),
 	takeoverLingerMs: envInt('AG_PILOT_TAKEOVER_LINGER_MS', 8000),
@@ -538,8 +540,8 @@ async function waitForTakeoverReady(dir, cancelPath, signal) {
 	checkCancelled();
 }
 
-const MUTE_WAIT_MS = 180;
-const MUTE_POLL_MS = 8;
+const MUTE_WAIT_MS = 120;
+const MUTE_POLL_MS = 5;
 
 async function muteOverlayForCapture() {
 	if (config.takeover === false) return async () => {};
@@ -616,7 +618,7 @@ function pruneCaptures(dir, retention) {
 	if (!Number.isFinite(retention) || retention < 1) return;
 	try {
 		const entries = readdirSync(dir)
-			.filter((entry) => entry.toLowerCase().endsWith('.png'))
+			.filter((entry) => /\.(png|jpe?g)$/i.test(entry))
 			.map((entry) => {
 				const full = join(dir, entry);
 				try {
@@ -681,9 +683,17 @@ let lastFrameHash = undefined;
 
 async function capture(args, options) {
 	const dir = captureDir();
-	const file = join(dir, `screen-${nextToken()}.png`);
+	const fullRes = args.fullRes === true;
+	const ext = fullRes ? 'png' : 'jpg';
+	const file = join(dir, `screen-${nextToken()}.${ext}`);
 	const useRulers = args.rulers ?? config.rulers;
-	const probe = await runCapture({ ...captureParams(args), rulers: useRulers, out: file }, options);
+	const probe = await runCapture({
+		...captureParams(args),
+		rulers: useRulers,
+		maxWidth: fullRes ? 0 : config.maxCaptureWidth,
+		jpegQuality: config.jpegQuality,
+		out: file
+	}, options);
 	pruneCaptures(dir, config.captureRetention);
 
 	const result = {
@@ -691,6 +701,9 @@ async function capture(args, options) {
 		kind: probe.kind,
 		imageWidth: probe.imageWidth,
 		imageHeight: probe.imageHeight,
+		physicalWidth: probe.physicalWidth ?? probe.imageWidth,
+		physicalHeight: probe.physicalHeight ?? probe.imageHeight,
+		imageMime: probe.mimeType ?? (fullRes ? 'image/png' : 'image/jpeg'),
 		originX: probe.originX,
 		originY: probe.originY,
 		scale: probe.scale,
@@ -726,13 +739,15 @@ async function capture(args, options) {
 
 function coordinateContract(value) {
 	const cap = value?.capture ?? value;
-	const width = Number(cap?.imageWidth);
-	const height = Number(cap?.imageHeight);
-	const sizeKnown = Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0;
-	const frame = sizeKnown ? `${width}x${height}` : 'the captured frame';
+	const physW = Number(cap?.physicalWidth ?? cap?.imageWidth);
+	const physH = Number(cap?.physicalHeight ?? cap?.imageHeight);
+	const imgW = Number(cap?.imageWidth);
+	const imgH = Number(cap?.imageHeight);
+	const physStr = Number.isFinite(physW) && physW > 0 && Number.isFinite(physH) && physH > 0 ? `${physW}x${physH}` : 'native';
+	const imgStr = Number.isFinite(imgW) && imgW > 0 && Number.isFinite(imgH) && imgH > 0 ? `${imgW}x${imgH}` : 'the captured frame';
 	return [
-		`Image pixel (0,0) maps to physical screen coordinate (${cap?.originX ?? 0},${cap?.originY ?? 0}), captured at ${frame} physical screen pixels with per-monitor DPI awareness.`,
-		'When ruler ticks are drawn along the top and left edges, their numbers are already physical screen coordinates — pass them directly to desktop_control / desktop_sequence.'
+		`Frame covers physical screen area (${cap?.originX ?? 0},${cap?.originY ?? 0}) ${physStr} (encoded as ${imgStr} for fast transfer).`,
+		'Ruler ticks along the top and left edges are ALREADY real physical screen coordinates — pass those numbers directly to desktop_control / desktop_sequence with no manual scaling.'
 	].join(' ');
 }
 
@@ -769,7 +784,7 @@ function captureContent(value) {
 
 	const content = [{ type: 'text', text: lines.join('\n') }];
 	if (value.imageBase64 !== undefined) {
-		content.push({ type: 'image', data: value.imageBase64, mimeType: 'image/png' });
+		content.push({ type: 'image', data: value.imageBase64, mimeType: value.imageMime ?? 'image/jpeg' });
 	}
 	return content;
 }
@@ -961,7 +976,7 @@ function sequenceContent(value) {
 	}
 	const content = [{ type: 'text', text: lines.join('\n') }];
 	if (value.capture?.imageBase64 !== undefined) {
-		content.push({ type: 'image', data: value.capture.imageBase64, mimeType: 'image/png' });
+		content.push({ type: 'image', data: value.capture.imageBase64, mimeType: value.capture.imageMime ?? 'image/jpeg' });
 	}
 	return content;
 }
@@ -984,6 +999,7 @@ const TOOLS = [
 				region: { type: 'string', description: "Crop in physical pixels as 'x,y,width,height'." },
 				includeCursor: { type: 'boolean', description: 'Draw crosshair at pointer (default true).' },
 				rulers: { type: 'boolean', description: 'Draw screen-coordinate ruler ticks every 200 px (default true).' },
+				fullRes: { type: 'boolean', description: 'Capture full native-resolution lossless PNG instead of fast compressed JPEG (default false).' },
 				forceImage: { type: 'boolean', description: 'Return image even if pixel-identical to the previous frame.' }
 			}
 		}
@@ -1058,7 +1074,7 @@ const TOOLS = [
 async function handleScreenView(args, signal) {
 	warmWorker();
 	const options = { signal, timeoutMs: config.timeoutMs };
-	const value = await capture({ ...args, forceImage: args.forceImage === true }, options);
+	const value = await capture({ ...args, forceImage: args.forceImage === true, fullRes: args.fullRes === true }, options);
 	return { content: captureContent(value) };
 }
 
@@ -1103,7 +1119,7 @@ async function handleDesktopControl(args, signal) {
 
 	const content = [{ type: 'text', text: controlText(value) }];
 	if (value.capture?.imageBase64 !== undefined) {
-		content.push({ type: 'image', data: value.capture.imageBase64, mimeType: 'image/png' });
+		content.push({ type: 'image', data: value.capture.imageBase64, mimeType: value.capture.imageMime ?? 'image/jpeg' });
 	}
 	return { content };
 }
