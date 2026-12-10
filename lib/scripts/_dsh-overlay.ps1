@@ -124,10 +124,69 @@ public class DshOv {
     [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr h, int i, int v);
     [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr h, int id, uint mod, uint vk);
     [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr h, int id);
+    [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vKey);
     public const int GWL_EXSTYLE = -20;
     public static void ClickThrough(IntPtr h) {
         int ex = GetWindowLong(h, GWL_EXSTYLE);
         SetWindowLong(h, GWL_EXSTYLE, ex | 0x20 | 0x80 | 0x08000000);
+    }
+    public static bool IsEscDown() { return (GetAsyncKeyState(0x1B) & 0x8000) != 0; }
+}
+
+// Low-level mouse hook (WH_MOUSE_LL) that blocks physical hardware mouse move,
+// clicks, and wheel events while AI takeover is active, while letting AI injected
+// mouse_event/SendInput (LLMHF_INJECTED) and SetCursorPos pass through untouched.
+// Esc keyboard hotkey & GetAsyncKeyState fallback always remain unblocked.
+public static class DshOvMouseLock {
+    public delegate IntPtr LowLevelMouseProc(int nCode, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll", SetLastError = true)] static extern IntPtr SetWindowsHookEx(int idHook, LowLevelMouseProc lpfn, IntPtr hMod, uint dwThreadId);
+    [DllImport("user32.dll", SetLastError = true)] static extern bool UnhookWindowsHookEx(IntPtr hhk);
+    [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string lpModuleName);
+
+    const int WH_MOUSE_LL = 14;
+    static IntPtr hookId = IntPtr.Zero;
+    static volatile bool locked = false;
+    static bool exitHooked = false;
+    static LowLevelMouseProc callbackDelegate;
+
+    static IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam) {
+        if (nCode >= 0 && locked && lParam != IntPtr.Zero) {
+            // MSLLHOOKSTRUCT: pt (8 bytes), mouseData (4 bytes), flags (offset 12).
+            // Bits 0x01 (LLMHF_INJECTED) and 0x02 (LLMHF_LOWER_IL_INJECTED) are 0 for physical hardware.
+            int flags = Marshal.ReadInt32(lParam, 12);
+            if ((flags & 0x03) == 0) {
+                return (IntPtr)1;
+            }
+        }
+        return CallNextHookEx(hookId, nCode, wParam, lParam);
+    }
+
+    public static bool IsLocked() { return locked; }
+
+    public static bool Lock() {
+        if (!exitHooked) {
+            exitHooked = true;
+            AppDomain.CurrentDomain.ProcessExit += delegate { Unlock(); };
+        }
+        if (hookId == IntPtr.Zero) {
+            callbackDelegate = new LowLevelMouseProc(HookCallback);
+            IntPtr hMod = GetModuleHandle(null);
+            hookId = SetWindowsHookEx(WH_MOUSE_LL, callbackDelegate, hMod, 0);
+            if (hookId == IntPtr.Zero) {
+                hookId = SetWindowsHookEx(WH_MOUSE_LL, callbackDelegate, IntPtr.Zero, 0);
+            }
+        }
+        locked = (hookId != IntPtr.Zero);
+        return locked;
+    }
+
+    public static void Unlock() {
+        locked = false;
+        if (hookId != IntPtr.Zero) {
+            try { UnhookWindowsHookEx(hookId); } catch {}
+            hookId = IntPtr.Zero;
+        }
     }
 }
 
@@ -614,7 +673,7 @@ $global:DshOvHaloWin = $haloWin
 # Chinese text is decoded from UTF-8 bytes so encoding never breaks regardless of BOM.
 $sans = New-Object System.Windows.Media.FontFamily('Segoe UI Variable Display, Segoe UI, Microsoft YaHei UI, Microsoft YaHei')
 $capTitleBytes = [byte[]]@(0x41,0x6E,0x74,0x69,0x67,0x72,0x61,0x76,0x69,0x74,0x79,0x20,0xE6,0xAD,0xA3,0xE5,0x9C,0xA8,0xE6,0x93,0x8D,0xE4,0xBD,0x9C,0xE4,0xBD,0xA0,0xE7,0x9A,0x84,0xE7,0x94,0xB5,0xE8,0x84,0x91)
-$capSubBytes   = [byte[]]@(0xE6,0xA1,0x8C,0xE9,0x9D,0xA2,0xE8,0x87,0xAA,0xE5,0x8A,0xA8,0xE5,0x8C,0x96,0xE6,0x89,0xA7,0xE8,0xA1,0x8C,0xE4,0xB8,0xAD)
+$capSubBytes   = [byte[]]@(0xE6,0x93,0x8D,0xE6,0x8E,0xA7,0xE4,0xB8,0xAD,0x20,0xC2,0xB7,0x20,0xE7,0x89,0xA9,0xE7,0x90,0x86,0xE9,0xBC,0xA0,0xE6,0xA0,0x87,0xE5,0xB7,0xB2,0xE9,0x94,0x81,0xE5,0xAE,0x9A)
 $capLeadBytes  = [byte[]]@(0xE6,0x8C,0x89)
 $capTailBytes  = [byte[]]@(0xE5,0x81,0x9C,0xE6,0xAD,0xA2)
 
@@ -844,11 +903,12 @@ function Disable-Hotkey {
 
 function Stop-Takeover {
     $global:DshOvStoppedFor = $global:DshOvCancelTarget
+    try { [DshOvMouseLock]::Unlock() } catch { }
+    try { [DshOvCursor]::Restore() } catch { }
     if ($global:DshOvCancelTarget -ne '') {
         try { [System.IO.File]::WriteAllText($global:DshOvCancelTarget, 'stop', [System.Text.Encoding]::UTF8) } catch { }
     }
     try { [System.IO.File]::WriteAllText($hitFile, (Get-Date).ToString('o'), [System.Text.Encoding]::UTF8) } catch { }
-    try { [DshOvCursor]::Restore() } catch { }
     if ($window.IsVisible) { $window.Hide(); Disable-Hotkey }
     $global:DshOvCancelTarget = ''
 }
@@ -901,6 +961,12 @@ function Update-Halo {
 }
 
 function Update-State {
+    # Fallback Esc poll: even if another app claimed RegisterHotKey(Esc), pressing Esc
+    # while takeover or mouse lock is active always exits and unlocks immediately.
+    if (($window.IsVisible -or [DshOvMouseLock]::IsLocked()) -and [DshOv]::IsEscDown()) {
+        Stop-Takeover
+        return
+    }
     # A capture must not contain the overlay. The host drops mute.txt, waits for
     # muted.txt (so it cannot shoot a frame mid-hide), takes the picture, then removes
     # both files - the same handshake Windows-MCP uses.
@@ -974,6 +1040,7 @@ function Update-State {
             }
             $window.Show(); Enable-Hotkey
             try { $null = [DshOvCursor]::Apply() } catch { Log ('cursor apply error: ' + $_.Exception.Message) }
+            try { $null = [DshOvMouseLock]::Lock() } catch { Log ('mouse lock error: ' + $_.Exception.Message) }
             $global:DshOvBreath = [Environment]::TickCount
             $global:DshOvRefit = 0
             # The halo is deliberately never shown (see Update-Halo).
@@ -1001,7 +1068,7 @@ function Update-State {
         }
         if ($null -ne $global:DshOvEdgeSpin) { $global:DshOvEdgeSpin.Angle = ($global:DshOvEdgeSpin.Angle + 2.6) % 360 }
         Update-Halo
-    } elseif ($window.IsVisible) {
+    } elseif ($window.IsVisible -or [DshOvMouseLock]::IsLocked()) {
         $global:DshOvBreath = 0
         # One failed stat is not "the host hid me". The host rewrites this file at the
         # start of every action with a truncating write, and a Test-Path that lands in
@@ -1010,8 +1077,9 @@ function Update-State {
         # linger is `takeoverLingerMs`, eight seconds by default).
         $global:DshOvMissTicks++
         if ($global:DshOvMissTicks -lt 3) { return }
-        $window.Hide()
+        try { [DshOvMouseLock]::Unlock() } catch { }
         try { [DshOvCursor]::Restore() } catch { }
+        if ($window.IsVisible) { $window.Hide() }
         $global:DshOvMissTicks = 0
         Log 'hidden'
         if ($global:DshOvHaloWin.IsVisible) { $global:DshOvHaloWin.Hide() }
@@ -1034,6 +1102,7 @@ $window.Add_SourceInitialized({
 
 $haloWin.Add_Closed({ })
 $window.Add_Closed({
+    try { [DshOvMouseLock]::Unlock() } catch { }
     try { [DshOvCursor]::Restore() } catch { }
     if ($global:DshOvHaloWin.IsVisible) { $global:DshOvHaloWin.Close() }
     if ($global:DshOvHwnd -ne [IntPtr]::Zero) { [DshOv]::UnregisterHotKey($global:DshOvHwnd, 1) | Out-Null }
@@ -1085,5 +1154,6 @@ $preHaloHwnd = $preHalo.EnsureHandle()
 try {
     [System.Windows.Threading.Dispatcher]::Run()
 } finally {
+    try { [DshOvMouseLock]::Unlock() } catch { }
     try { [DshOvCursor]::Restore() } catch { }
 }
