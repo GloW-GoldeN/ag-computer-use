@@ -275,10 +275,10 @@ public static class DshOvCursor {
     }
 
     static void DrawDart(Graphics g, float spinAngleDeg) {
-        // 75% scaled Antigravity dart centered at tip (18, 18) inside a 64x64 canvas so
-        // the deeply feathered rainbow mist fades smoothly to 0 alpha without any edge clip.
+        // 75% scaled Antigravity dart centered at tip (24, 18) inside a 64x64 canvas so
+        // both the left-side thinking spinner and feathered rainbow mist have zero clipping.
         var rootState = g.Save();
-        g.TranslateTransform(18f, 18f);
+        g.TranslateTransform(24f, 18f);
         g.ScaleTransform(0.88f, 0.88f);
 
         // Wide Gaussian 4-color ambient mist behind the pointer (no outline feel).
@@ -331,17 +331,17 @@ public static class DshOvCursor {
             }
         }
 
-        // Stationary thinking spinner to the right of the top vertex (no text).
+        // Stationary thinking spinner to the LEFT of the top vertex (~1/4 arrow size, no text).
         if (spinAngleDeg >= 0f) {
-            float cx = 14.2f, cy = -1.2f, rad = 4.6f;
+            float cx = -10.5f, cy = 1.5f, rad = 5.8f;
             RectangleF rect = new RectangleF(cx - rad, cy - rad, rad * 2f, rad * 2f);
-            DrawSoftRadial(g, cx, cy, 9.2f, Color.FromArgb(110, 160, 255), 52);
+            DrawSoftRadial(g, cx, cy, 11.0f, Color.FromArgb(110, 160, 255), 54);
 
             // Subtle dark glass backing ring so the spinner pops on both light and dark screens.
-            using (var backing = new Pen(Color.FromArgb(145, 18, 22, 34), 3.1f)) {
+            using (var backing = new Pen(Color.FromArgb(150, 18, 22, 34), 3.6f)) {
                 g.DrawEllipse(backing, rect);
             }
-            using (var track = new Pen(Color.FromArgb(70, 255, 255, 255), 1.55f)) {
+            using (var track = new Pen(Color.FromArgb(75, 255, 255, 255), 1.8f)) {
                 g.DrawEllipse(track, rect);
             }
 
@@ -351,7 +351,7 @@ public static class DshOvCursor {
             g.RotateTransform(spinAngleDeg);
             g.TranslateTransform(-cx, -cy);
             using (var arcBrush = MakeGoogleBrush(new PointF(cx - rad, cy - rad), new PointF(cx + rad, cy + rad), 255))
-            using (var arcPen = new Pen(arcBrush, 1.9f)) {
+            using (var arcPen = new Pen(arcBrush, 2.25f)) {
                 arcPen.StartCap = arcPen.EndCap = LineCap.Round;
                 g.DrawArc(arcPen, rect, 0f, 240f);
             }
@@ -409,7 +409,7 @@ public static class DshOvCursor {
             try {
                 var info = new IconInfo();
                 info.fIcon = false;
-                info.xHotspot = (uint)Math.Round((isIBeam ? 32f : 18f) * size / 64f);
+                info.xHotspot = (uint)Math.Round((isIBeam ? 32f : 24f) * size / 64f);
                 info.yHotspot = (uint)Math.Round((isIBeam ? 32f : 18f) * size / 64f);
                 info.hbmColor = hColor;
                 info.hbmMask = hMask;
