@@ -202,6 +202,7 @@ public static class DshOvCursor {
         public IntPtr hbmColor;
     }
     [DllImport("user32.dll", SetLastError = true)] static extern IntPtr CreateIconIndirect(ref IconInfo info);
+    [DllImport("user32.dll", SetLastError = true)] static extern IntPtr CopyIcon(IntPtr hIcon);
     [DllImport("user32.dll", SetLastError = true)] static extern bool SetSystemCursor(IntPtr cursor, uint id);
     [DllImport("user32.dll")] static extern bool DestroyCursor(IntPtr cursor);
     [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
@@ -209,14 +210,34 @@ public static class DshOvCursor {
     [DllImport("gdi32.dll")] static extern IntPtr CreateBitmap(int w, int h, uint planes, uint bits, IntPtr data);
     [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr obj);
 
+    const int SpinFrames = 12;
+    static readonly uint[] DartRoles = new uint[] { 32512u, 32649u, 32650u };
     static readonly object gate = new object();
     static bool applied = false;
+    static bool thinking = false;
+    static int spinIdx = 0;
     static bool hookRegistered = false;
+    static int cachedSize = 0;
+    static IntPtr idleDartTemplate = IntPtr.Zero;
+    static IntPtr ibeamTemplate = IntPtr.Zero;
+    static IntPtr[] spinTemplates = null;
 
     static void EnsureExitHook() {
         if (hookRegistered) return;
         hookRegistered = true;
-        AppDomain.CurrentDomain.ProcessExit += delegate { Restore(); };
+        AppDomain.CurrentDomain.ProcessExit += delegate { Restore(); DisposeTemplates(); };
+    }
+
+    static void DisposeTemplates() {
+        if (idleDartTemplate != IntPtr.Zero) { DestroyCursor(idleDartTemplate); idleDartTemplate = IntPtr.Zero; }
+        if (ibeamTemplate != IntPtr.Zero) { DestroyCursor(ibeamTemplate); ibeamTemplate = IntPtr.Zero; }
+        if (spinTemplates != null) {
+            for (int i = 0; i < spinTemplates.Length; i++) {
+                if (spinTemplates[i] != IntPtr.Zero) { DestroyCursor(spinTemplates[i]); spinTemplates[i] = IntPtr.Zero; }
+            }
+            spinTemplates = null;
+        }
+        cachedSize = 0;
     }
 
     static LinearGradientBrush MakeGoogleBrush(PointF a, PointF b, int alpha) {
@@ -253,7 +274,7 @@ public static class DshOvCursor {
         }
     }
 
-    static void DrawDart(Graphics g, bool handAccent) {
+    static void DrawDart(Graphics g, float spinAngleDeg) {
         // 75% scaled Antigravity dart centered at tip (18, 18) inside a 64x64 canvas so
         // the deeply feathered rainbow mist fades smoothly to 0 alpha without any edge clip.
         var rootState = g.Save();
@@ -310,22 +331,31 @@ public static class DshOvCursor {
             }
         }
 
-        // Tiny glowing Gemini 4-point sparkle badge tucked in the bottom-right corner.
-        float sx = 18.8f, sy = 19.2f, r = handAccent ? 4.8f : 4.2f;
-        DrawSoftRadial(g, sx, sy, 9.5f, Color.FromArgb(140, 178, 255), 65);
-        using (var star = new GraphicsPath()) {
-            star.AddBezier(sx, sy - r, sx, sy - r * 0.32f, sx + r * 0.32f, sy, sx + r, sy);
-            star.AddBezier(sx + r, sy, sx + r * 0.32f, sy, sx, sy + r * 0.32f, sx, sy + r);
-            star.AddBezier(sx, sy + r, sx, sy + r * 0.32f, sx - r * 0.32f, sy, sx - r, sy);
-            star.AddBezier(sx - r, sy, sx - r * 0.32f, sy, sx, sy - r * 0.32f, sx, sy - r);
-            star.CloseFigure();
-            using (var halo = new Pen(Color.FromArgb(200, 20, 24, 36), 1.25f)) {
-                halo.LineJoin = LineJoin.Round;
-                g.DrawPath(halo, star);
+        // Stationary thinking spinner to the right of the top vertex (no text).
+        if (spinAngleDeg >= 0f) {
+            float cx = 14.2f, cy = -1.2f, rad = 4.6f;
+            RectangleF rect = new RectangleF(cx - rad, cy - rad, rad * 2f, rad * 2f);
+            DrawSoftRadial(g, cx, cy, 9.2f, Color.FromArgb(110, 160, 255), 52);
+
+            // Subtle dark glass backing ring so the spinner pops on both light and dark screens.
+            using (var backing = new Pen(Color.FromArgb(145, 18, 22, 34), 3.1f)) {
+                g.DrawEllipse(backing, rect);
             }
-            using (var fill = new SolidBrush(Color.FromArgb(255, 252, 252, 255))) {
-                g.FillPath(fill, star);
+            using (var track = new Pen(Color.FromArgb(70, 255, 255, 255), 1.55f)) {
+                g.DrawEllipse(track, rect);
             }
+
+            // Rotating Google 4-color luminous arc (240 deg sweep).
+            var spinState = g.Save();
+            g.TranslateTransform(cx, cy);
+            g.RotateTransform(spinAngleDeg);
+            g.TranslateTransform(-cx, -cy);
+            using (var arcBrush = MakeGoogleBrush(new PointF(cx - rad, cy - rad), new PointF(cx + rad, cy + rad), 255))
+            using (var arcPen = new Pen(arcBrush, 1.9f)) {
+                arcPen.StartCap = arcPen.EndCap = LineCap.Round;
+                g.DrawArc(arcPen, rect, 0f, 240f);
+            }
+            g.Restore(spinState);
         }
 
         g.Restore(rootState);
@@ -364,6 +394,57 @@ public static class DshOvCursor {
         }
     }
 
+    static IntPtr BakeCursor(int size, bool isIBeam, float spinAngleDeg) {
+        using (var bmp = new Bitmap(size, size, PixelFormat.Format32bppArgb)) {
+            using (var g = Graphics.FromImage(bmp)) {
+                g.Clear(Color.Transparent);
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.ScaleTransform(size / 64f, size / 64f);
+                if (isIBeam) DrawIBeam(g);
+                else DrawDart(g, spinAngleDeg);
+            }
+            IntPtr hColor = bmp.GetHbitmap(Color.Transparent);
+            IntPtr hMask = CreateBitmap(size, size, 1, 1, IntPtr.Zero);
+            try {
+                var info = new IconInfo();
+                info.fIcon = false;
+                info.xHotspot = (uint)Math.Round((isIBeam ? 32f : 18f) * size / 64f);
+                info.yHotspot = (uint)Math.Round((isIBeam ? 32f : 18f) * size / 64f);
+                info.hbmColor = hColor;
+                info.hbmMask = hMask;
+                return CreateIconIndirect(ref info);
+            } finally {
+                if (hColor != IntPtr.Zero) DeleteObject(hColor);
+                if (hMask != IntPtr.Zero) DeleteObject(hMask);
+            }
+        }
+    }
+
+    static bool EnsureTemplates(int size) {
+        if (cachedSize == size && idleDartTemplate != IntPtr.Zero && ibeamTemplate != IntPtr.Zero && spinTemplates != null) return true;
+        DisposeTemplates();
+        idleDartTemplate = BakeCursor(size, false, -1f);
+        ibeamTemplate = BakeCursor(size, true, -1f);
+        spinTemplates = new IntPtr[SpinFrames];
+        for (int i = 0; i < SpinFrames; i++) {
+            spinTemplates[i] = BakeCursor(size, false, i * (360f / SpinFrames));
+        }
+        cachedSize = size;
+        return idleDartTemplate != IntPtr.Zero;
+    }
+
+    static bool ApplyTemplateToRole(IntPtr template, uint role) {
+        if (template == IntPtr.Zero) return false;
+        IntPtr copy = CopyIcon(template);
+        if (copy == IntPtr.Zero) return false;
+        if (SetSystemCursor(copy, role)) return true;
+        DestroyCursor(copy);
+        return false;
+    }
+
+    public static bool IsApplied() { lock (gate) { return applied; } }
+
     public static bool Apply() {
         lock (gate) {
             if (applied) return true;
@@ -371,39 +452,15 @@ public static class DshOvCursor {
             try {
                 int baseSize = Math.Max(32, GetSystemMetrics(13));
                 int size = (int)Math.Round(baseSize * 1.95);
-                uint[] roles = new uint[] { 32512u, 32649u, 32513u, 32650u };
-                foreach (uint role in roles) {
-                    using (var bmp = new Bitmap(size, size, PixelFormat.Format32bppArgb)) {
-                        using (var g = Graphics.FromImage(bmp)) {
-                            g.Clear(Color.Transparent);
-                            g.SmoothingMode = SmoothingMode.AntiAlias;
-                            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                            g.ScaleTransform(size / 64f, size / 64f);
-                            if (role == 32513u) DrawIBeam(g);
-                            else DrawDart(g, role == 32649u);
-                        }
-                        IntPtr hColor = bmp.GetHbitmap(Color.Transparent);
-                        IntPtr hMask = CreateBitmap(size, size, 1, 1, IntPtr.Zero);
-                        IntPtr hCur = IntPtr.Zero;
-                        try {
-                            var info = new IconInfo();
-                            info.fIcon = false;
-                            info.xHotspot = (uint)Math.Round((role == 32513u ? 32f : 18f) * size / 64f);
-                            info.yHotspot = (uint)Math.Round((role == 32513u ? 32f : 18f) * size / 64f);
-                            info.hbmColor = hColor;
-                            info.hbmMask = hMask;
-                            hCur = CreateIconIndirect(ref info);
-                            if (hCur != IntPtr.Zero && SetSystemCursor(hCur, role)) {
-                                hCur = IntPtr.Zero; // Ownership transferred to Windows.
-                                applied = true;
-                            }
-                        } finally {
-                            if (hCur != IntPtr.Zero) DestroyCursor(hCur);
-                            if (hColor != IntPtr.Zero) DeleteObject(hColor);
-                            if (hMask != IntPtr.Zero) DeleteObject(hMask);
-                        }
-                    }
+                if (!EnsureTemplates(size)) return false;
+                bool any = false;
+                foreach (uint role in DartRoles) {
+                    if (ApplyTemplateToRole(idleDartTemplate, role)) any = true;
                 }
+                if (ApplyTemplateToRole(ibeamTemplate, 32513u)) any = true;
+                applied = any;
+                thinking = false;
+                spinIdx = 0;
                 return applied;
             } catch {
                 Restore();
@@ -412,11 +469,31 @@ public static class DshOvCursor {
         }
     }
 
+    public static void SetMoving() {
+        lock (gate) {
+            if (!applied || !thinking) return;
+            thinking = false;
+            foreach (uint role in DartRoles) ApplyTemplateToRole(idleDartTemplate, role);
+        }
+    }
+
+    public static void StepThinking() {
+        lock (gate) {
+            if (!applied || spinTemplates == null) return;
+            thinking = true;
+            IntPtr frame = spinTemplates[spinIdx % SpinFrames];
+            spinIdx = (spinIdx + 1) % SpinFrames;
+            foreach (uint role in DartRoles) ApplyTemplateToRole(frame, role);
+        }
+    }
+
     public static void Restore() {
         lock (gate) {
             if (!applied) return;
             try { SystemParametersInfo(0x0057u, 0u, IntPtr.Zero, 0u); } catch {}
             applied = false;
+            thinking = false;
+            spinIdx = 0;
         }
     }
 }
@@ -1071,6 +1148,31 @@ function Update-State {
                 try { $null = [DshOvCursor]::Apply() } catch { Log ('cursor apply error: ' + $_.Exception.Message) }
                 try { $null = [DshOvMouseLock]::Lock() } catch { Log ('mouse lock error: ' + $_.Exception.Message) }
                 if ($null -ne $global:DshOvSubLabel) { $global:DshOvSubLabel.Text = $global:DshOvLockedText }
+                $initPt = [DshOv+POINT]::new()
+                if ([DshOv]::GetCursorPos([ref] $initPt)) {
+                    $script:lastCurX = $initPt.X
+                    $script:lastCurY = $initPt.Y
+                }
+                $script:lastCurMoveTick = [Environment]::TickCount
+                $script:spinStepTick = 0
+            }
+        }
+        # Show spinning thinking ring beside the top vertex whenever the pointer stays still
+        # (AI is thinking/reading), and hide it immediately while the pointer is gliding.
+        if ([DshOvCursor]::IsApplied()) {
+            $curPt = [DshOv+POINT]::new()
+            if ([DshOv]::GetCursorPos([ref] $curPt)) {
+                if ($curPt.X -ne $script:lastCurX -or $curPt.Y -ne $script:lastCurY) {
+                    $script:lastCurX = $curPt.X
+                    $script:lastCurY = $curPt.Y
+                    $script:lastCurMoveTick = [Environment]::TickCount
+                    [DshOvCursor]::SetMoving()
+                } elseif (([Environment]::TickCount - $script:lastCurMoveTick) -ge 220) {
+                    $script:spinStepTick = [int] $script:spinStepTick + 1
+                    if (($script:spinStepTick % 4) -eq 1) {
+                        [DshOvCursor]::StepThinking()
+                    }
+                }
             }
         }
         # A three-second breath, the curve Windows-MCP uses, but with a wider swing:
