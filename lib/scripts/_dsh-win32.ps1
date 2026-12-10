@@ -71,7 +71,7 @@ public static class DshInput {
             SetCursorPos(toX, toY);
             return true;
         }
-        int durationMs = (int)Math.Round(90.0 + 10.5 * Math.Sqrt(dist));
+        int durationMs = (int)Math.Round(55.0 + 6.5 * Math.Sqrt(dist));
         if (durationMs < minMs) durationMs = minMs;
         if (durationMs > maxMs) durationMs = maxMs;
 
