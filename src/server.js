@@ -34,6 +34,7 @@ const config = {
 	useWorker: envBool('AG_PILOT_USE_WORKER', true),
 	rulers: envBool('AG_PILOT_RULERS', true),
 	takeover: envBool('AG_PILOT_TAKEOVER', true),
+	takeoverLeadMs: envInt('AG_PILOT_TAKEOVER_LEAD_MS', 1500),
 	takeoverLingerMs: envInt('AG_PILOT_TAKEOVER_LINGER_MS', 8000),
 	maxImageBytes: envInt('AG_PILOT_MAX_IMAGE_BYTES', 4 * 1024 * 1024)
 };
@@ -497,6 +498,46 @@ function tookEsc(dir, sinceMs) {
 	}
 }
 
+// Wait until the takeover banner is actually visible on screen (shown.txt) plus
+// takeoverLeadMs (~1.5s) on a fresh takeover so the user sees the notice before
+// the mouse is locked or moved. Consecutive actions while already shown proceed immediately.
+async function waitForTakeoverReady(dir, cancelPath, signal) {
+	if (dir === null || config.takeover === false || config.takeoverLeadMs <= 0) return;
+	const shownFile = join(dir, 'shown.txt');
+	const checkCancelled = () => {
+		if (signal?.aborted) {
+			throw Object.assign(new Error('ag-pilot: cancelled before takeover'), { cancelled: true });
+		}
+		if (stopRequested(cancelPath)) {
+			throw Object.assign(new Error('ag-pilot: the person pressed Esc and cancelled this action'), { cancelled: true });
+		}
+	};
+
+	const appearDeadline = Date.now() + 4000;
+	let shownAt = null;
+	while (Date.now() < appearDeadline) {
+		checkCancelled();
+		if (existsSync(shownFile)) {
+			try {
+				const parsed = Number(readFileSync(shownFile, 'utf8').trim());
+				shownAt = Number.isFinite(parsed) && parsed > 0 ? parsed : Date.now();
+			} catch {
+				shownAt = Date.now();
+			}
+			break;
+		}
+		await new Promise((r) => setTimeout(r, 30));
+	}
+	if (shownAt === null) shownAt = Date.now();
+
+	const readyAt = shownAt + config.takeoverLeadMs;
+	while (Date.now() < readyAt) {
+		checkCancelled();
+		await new Promise((r) => setTimeout(r, Math.min(40, Math.max(10, readyAt - Date.now()))));
+	}
+	checkCancelled();
+}
+
 const MUTE_WAIT_MS = 180;
 const MUTE_POLL_MS = 8;
 
@@ -525,12 +566,16 @@ async function muteOverlayForCapture() {
 	};
 }
 
+const READ_ONLY_ACTIONS = new Set(['windows', 'controls']);
+
 async function runAction(params, options, cancelPathOverride) {
-	const ownsRing = cancelPathOverride === undefined;
+	const readOnly = READ_ONLY_ACTIONS.has(String(params?.action ?? ''));
+	const ownsRing = cancelPathOverride === undefined && !readOnly;
 	const cancelPath = cancelPathOverride ?? join(scratchDir(), `cancel-${nextToken()}.txt`);
 	const startedAt = Date.now();
 	const takeDir = ownsRing ? beginTakeover(cancelPath) : null;
 	try {
+		if (ownsRing) await waitForTakeoverReady(takeDir, cancelPath, options.signal);
 		if (config.useWorker === false || !actionWorker.usable()) {
 			return await runHelper(actionScript(), params, options.signal, options.timeoutMs, cancelPath);
 		}
@@ -1101,7 +1146,17 @@ async function handleDesktopSequence(args, signal) {
 	let cancelledByEsc = false;
 
 	try {
+		try {
+			await waitForTakeoverReady(batchDir, batchCancel, signal);
+		} catch (error) {
+			if (error?.cancelled === true && (stopRequested(batchCancel) || tookEsc(batchDir, batchStarted))) {
+				cancelledByEsc = true;
+			} else {
+				throw error;
+			}
+		}
 		for (const [offset, step] of steps.entries()) {
+			if (cancelledByEsc) break;
 			if (signal?.aborted) throw new Error('desktop_sequence: the batch was cancelled');
 			if (stopRequested(batchCancel)) {
 				cancelledByEsc = true;

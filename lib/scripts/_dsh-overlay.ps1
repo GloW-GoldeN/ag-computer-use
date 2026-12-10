@@ -422,8 +422,9 @@ public static class DshOvCursor {
 }
 "@
 
-$showFile = Join-Path $StateDir 'show.txt'
-$muteFile = Join-Path $StateDir 'mute.txt'
+$showFile  = Join-Path $StateDir 'show.txt'
+$shownFile = Join-Path $StateDir 'shown.txt'
+$muteFile  = Join-Path $StateDir 'mute.txt'
 $mutedFile = Join-Path $StateDir 'muted.txt'
 $quitFile = Join-Path $StateDir 'quit.txt'
 $hitFile  = Join-Path $StateDir 'esc.txt'
@@ -673,7 +674,12 @@ $global:DshOvHaloWin = $haloWin
 # Chinese text is decoded from UTF-8 bytes so encoding never breaks regardless of BOM.
 $sans = New-Object System.Windows.Media.FontFamily('Segoe UI Variable Display, Segoe UI, Microsoft YaHei UI, Microsoft YaHei')
 $capTitleBytes = [byte[]]@(0x41,0x6E,0x74,0x69,0x67,0x72,0x61,0x76,0x69,0x74,0x79,0x20,0xE6,0xAD,0xA3,0xE5,0x9C,0xA8,0xE6,0x93,0x8D,0xE4,0xBD,0x9C,0xE4,0xBD,0xA0,0xE7,0x9A,0x84,0xE7,0x94,0xB5,0xE8,0x84,0x91)
+$capWarnBytes  = [byte[]]@(0xE5,0x8D,0xB3,0xE5,0xB0,0x86,0xE6,0x8E,0xA5,0xE7,0xAE,0xA1,0xE9,0xBC,0xA0,0xE6,0xA0,0x87,0x20,0xC2,0xB7,0x20,0x31,0x2E,0x35,0x20,0xE7,0xA7,0x92,0xE5,0x90,0x8E,0xE5,0xBC,0x80,0xE5,0xA7,0x8B)
 $capSubBytes   = [byte[]]@(0xE6,0x93,0x8D,0xE6,0x8E,0xA7,0xE4,0xB8,0xAD,0x20,0xC2,0xB7,0x20,0xE7,0x89,0xA9,0xE7,0x90,0x86,0xE9,0xBC,0xA0,0xE6,0xA0,0x87,0xE5,0xB7,0xB2,0xE9,0x94,0x81,0xE5,0xAE,0x9A)
+$global:DshOvWarnText   = [System.Text.Encoding]::UTF8.GetString($capWarnBytes)
+$global:DshOvLockedText = [System.Text.Encoding]::UTF8.GetString($capSubBytes)
+$global:DshOvLeadMs     = 1500
+$global:DshOvShownAtMs  = [long] 0
 $capLeadBytes  = [byte[]]@(0xE6,0x8C,0x89)
 $capTailBytes  = [byte[]]@(0xE5,0x81,0x9C,0xE6,0xAD,0xA2)
 
@@ -813,13 +819,14 @@ $label.Foreground = New-Object System.Windows.Media.SolidColorBrush ([System.Win
 $textStack.Children.Add($label) | Out-Null
 
 $subLabel = New-Object System.Windows.Controls.TextBlock
-$subLabel.Text = [System.Text.Encoding]::UTF8.GetString($capSubBytes)
+$subLabel.Text = $global:DshOvWarnText
 $subLabel.FontSize = $subFontSize
 $subLabel.FontFamily = $sans
 $subLabel.FontWeight = [System.Windows.FontWeights]::Normal
 $subLabel.Foreground = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromRgb(212, 218, 228))
 $subLabel.Margin = New-Object System.Windows.Thickness 0, 1.5, 0, 0
 $textStack.Children.Add($subLabel) | Out-Null
+$global:DshOvSubLabel = $subLabel
 
 [System.Windows.Controls.Grid]::SetColumn($textStack, 1)
 $row.Children.Add($textStack) | Out-Null
@@ -901,10 +908,16 @@ function Disable-Hotkey {
     $global:DshOvHotkeyOn = $false
 }
 
+function Clear-ShownStamp {
+    $global:DshOvShownAtMs = [long] 0
+    try { if (Test-Path -LiteralPath $shownFile) { Remove-Item -LiteralPath $shownFile -Force -ErrorAction SilentlyContinue } } catch { }
+}
+
 function Stop-Takeover {
     $global:DshOvStoppedFor = $global:DshOvCancelTarget
     try { [DshOvMouseLock]::Unlock() } catch { }
     try { [DshOvCursor]::Restore() } catch { }
+    Clear-ShownStamp
     if ($global:DshOvCancelTarget -ne '') {
         try { [System.IO.File]::WriteAllText($global:DshOvCancelTarget, 'stop', [System.Text.Encoding]::UTF8) } catch { }
     }
@@ -1038,14 +1051,27 @@ function Update-State {
                     $global:DshOvRing.Margin = New-Object System.Windows.Thickness (-$vsLNow), (-$vsTNow), 0, 0
                 }
             }
+            if ($global:DshOvShownAtMs -eq 0) {
+                $global:DshOvShownAtMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+                if ($null -ne $global:DshOvSubLabel) { $global:DshOvSubLabel.Text = $global:DshOvWarnText }
+            }
             $window.Show(); Enable-Hotkey
-            try { $null = [DshOvCursor]::Apply() } catch { Log ('cursor apply error: ' + $_.Exception.Message) }
-            try { $null = [DshOvMouseLock]::Lock() } catch { Log ('mouse lock error: ' + $_.Exception.Message) }
+            try { [System.IO.File]::WriteAllText($shownFile, [string] $global:DshOvShownAtMs, [System.Text.Encoding]::ASCII) } catch { }
             $global:DshOvBreath = [Environment]::TickCount
             $global:DshOvRefit = 0
             # The halo is deliberately never shown (see Update-Halo).
             Log ("shown " + $w + "x" + $h)
             Log ("panel " + [Math]::Round($global:DshOvPanel.ActualWidth) + "x" + [Math]::Round($global:DshOvPanel.ActualHeight) + "  row " + [Math]::Round($global:DshOvRow.ActualWidth))
+        }
+        # Engage custom AI cursor and physical mouse lock right after the 1.5s heads-up
+        # notice elapses (or immediately if takeover was already active).
+        if ($global:DshOvShownAtMs -gt 0 -and -not [DshOvMouseLock]::IsLocked()) {
+            $elapsedLead = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - $global:DshOvShownAtMs
+            if ($elapsedLead -ge $global:DshOvLeadMs) {
+                try { $null = [DshOvCursor]::Apply() } catch { Log ('cursor apply error: ' + $_.Exception.Message) }
+                try { $null = [DshOvMouseLock]::Lock() } catch { Log ('mouse lock error: ' + $_.Exception.Message) }
+                if ($null -ne $global:DshOvSubLabel) { $global:DshOvSubLabel.Text = $global:DshOvLockedText }
+            }
         }
         # A three-second breath, the curve Windows-MCP uses, but with a wider swing:
         # at 0.42 the border barely changed because its peak alpha is already only 150.
@@ -1068,7 +1094,7 @@ function Update-State {
         }
         if ($null -ne $global:DshOvEdgeSpin) { $global:DshOvEdgeSpin.Angle = ($global:DshOvEdgeSpin.Angle + 2.6) % 360 }
         Update-Halo
-    } elseif ($window.IsVisible -or [DshOvMouseLock]::IsLocked()) {
+    } elseif ($window.IsVisible -or [DshOvMouseLock]::IsLocked() -or $global:DshOvShownAtMs -gt 0) {
         $global:DshOvBreath = 0
         # One failed stat is not "the host hid me". The host rewrites this file at the
         # start of every action with a truncating write, and a Test-Path that lands in
@@ -1079,6 +1105,7 @@ function Update-State {
         if ($global:DshOvMissTicks -lt 3) { return }
         try { [DshOvMouseLock]::Unlock() } catch { }
         try { [DshOvCursor]::Restore() } catch { }
+        Clear-ShownStamp
         if ($window.IsVisible) { $window.Hide() }
         $global:DshOvMissTicks = 0
         Log 'hidden'
@@ -1104,6 +1131,7 @@ $haloWin.Add_Closed({ })
 $window.Add_Closed({
     try { [DshOvMouseLock]::Unlock() } catch { }
     try { [DshOvCursor]::Restore() } catch { }
+    Clear-ShownStamp
     if ($global:DshOvHaloWin.IsVisible) { $global:DshOvHaloWin.Close() }
     if ($global:DshOvHwnd -ne [IntPtr]::Zero) { [DshOv]::UnregisterHotKey($global:DshOvHwnd, 1) | Out-Null }
     # A closed WPF window can never be shown again, and this script drives
@@ -1156,4 +1184,5 @@ try {
 } finally {
     try { [DshOvMouseLock]::Unlock() } catch { }
     try { [DshOvCursor]::Restore() } catch { }
+    Clear-ShownStamp
 }
