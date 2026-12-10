@@ -35,6 +35,7 @@ public static class DshInput {
     [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
     [DllImport("shcore.dll")] public static extern int SetProcessDpiAwareness(int value);
     [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
+    [DllImport("kernel32.dll")] static extern void Sleep(uint ms);
 
     // The wheel flags keep their Win32 names on purpose. PowerShell resolves type
     // members case-insensitively and a constant shadows a method that differs only
@@ -54,6 +55,63 @@ public static class DshInput {
         return false;
     }
     public static POINT Cursor() { POINT p; GetCursorPos(out p); return p; }
+
+    // Smooth human-like minimum-jerk cursor glide from current position to (toX, toY).
+    // Returns false if cancelled mid-flight via cancelFile; always lands on exact (toX, toY).
+    public static bool SmoothMove(int toX, int toY, string cancelFile, int minMs, int maxMs) {
+        POINT start;
+        if (!GetCursorPos(out start)) {
+            SetCursorPos(toX, toY);
+            return true;
+        }
+        double dx = (double)toX - start.X;
+        double dy = (double)toY - start.Y;
+        double dist = Math.Sqrt(dx * dx + dy * dy);
+        if (dist < 3.0) {
+            SetCursorPos(toX, toY);
+            return true;
+        }
+        int durationMs = (int)Math.Round(90.0 + 10.5 * Math.Sqrt(dist));
+        if (durationMs < minMs) durationMs = minMs;
+        if (durationMs > maxMs) durationMs = maxMs;
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        int lastX = start.X, lastY = start.Y;
+        int tick = 0;
+        while (true) {
+            if (!string.IsNullOrEmpty(cancelFile) && (tick % 3 == 0)) {
+                try {
+                    if (System.IO.File.Exists(cancelFile) &&
+                        System.IO.File.ReadAllText(cancelFile, Encoding.UTF8).Trim() == "stop") {
+                        return false;
+                    }
+                } catch {}
+            }
+            double elapsed = sw.Elapsed.TotalMilliseconds;
+            if (elapsed >= durationMs) break;
+            double t = elapsed / durationMs;
+            // Quintic minimum-jerk ease-in-out: zero velocity and acceleration at both ends.
+            double eased = t * t * t * (10.0 + t * (-15.0 + 6.0 * t));
+            int nx = (int)Math.Round(start.X + dx * eased);
+            int ny = (int)Math.Round(start.Y + dy * eased);
+            if (nx != lastX || ny != lastY) {
+                SetCursorPos(nx, ny);
+                lastX = nx; lastY = ny;
+            }
+            tick++;
+            Sleep(8);
+        }
+        if (!string.IsNullOrEmpty(cancelFile)) {
+            try {
+                if (System.IO.File.Exists(cancelFile) &&
+                    System.IO.File.ReadAllText(cancelFile, Encoding.UTF8).Trim() == "stop") {
+                    return false;
+                }
+            } catch {}
+        }
+        SetCursorPos(toX, toY);
+        return true;
+    }
     public static RECT WindowRect(IntPtr h) { RECT r; GetWindowRect(h, out r); return r; }
     public static string WindowTitle(IntPtr h) {
         var sb = new StringBuilder(512);
@@ -171,12 +229,17 @@ public static class DshInput {
 $inputStamp = [BitConverter]::ToString(
     [System.Security.Cryptography.SHA256]::Create().ComputeHash(
         [System.Text.Encoding]::UTF8.GetBytes($nativeSource))).Replace('-', '').Substring(0, 16)
+$inputRefs = if ($PSVersionTable.PSVersion.Major -ge 7) {
+    @('System.Windows.Forms', 'System.Collections', 'System.Runtime.Extensions', 'System.IO.FileSystem')
+} else {
+    @('System.Windows.Forms')
+}
 $inputDll = Join-Path $env:TEMP ('dsh-pilot-DshInput-' + $inputStamp + '.dll')
 if (-not (Test-Path $inputDll)) {
-    $null = Add-Type -TypeDefinition $nativeSource -Language CSharp -ReferencedAssemblies System.Windows.Forms -OutputAssembly $inputDll
+    $null = Add-Type -TypeDefinition $nativeSource -Language CSharp -ReferencedAssemblies $inputRefs -OutputAssembly $inputDll
 }
 try { $null = Add-Type -Path $inputDll } catch {
-    $null = Add-Type -TypeDefinition $nativeSource -Language CSharp -ReferencedAssemblies System.Windows.Forms
+    $null = Add-Type -TypeDefinition $nativeSource -Language CSharp -ReferencedAssemblies $inputRefs
 }
 $null = [DshInput]::BecomeDpiAware()
 }
@@ -203,6 +266,7 @@ public static class DshProbe {
     [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
     [DllImport("shcore.dll")] public static extern int SetProcessDpiAwareness(int value);
     [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
+    [DllImport("kernel32.dll")] static extern void Sleep(uint ms);
 
     public static bool BecomeDpiAware() {
         try { if (SetProcessDpiAwarenessContext(new IntPtr(-4))) return true; } catch {}
@@ -269,12 +333,25 @@ public static class DshProbe {
 $probeStamp = [BitConverter]::ToString(
     [System.Security.Cryptography.SHA256]::Create().ComputeHash(
         [System.Text.Encoding]::UTF8.GetBytes($nativeSource))).Replace('-', '').Substring(0, 16)
+$probeRefs = if ($PSVersionTable.PSVersion.Major -ge 7) {
+    @('System.Collections')
+} else {
+    @()
+}
 $probeDll = Join-Path $env:TEMP ('dsh-pilot-DshProbe-' + $probeStamp + '.dll')
 if (-not (Test-Path $probeDll)) {
-    $null = Add-Type -TypeDefinition $nativeSource -Language CSharp -OutputAssembly $probeDll
+    if ($probeRefs.Count -gt 0) {
+        $null = Add-Type -TypeDefinition $nativeSource -Language CSharp -ReferencedAssemblies $probeRefs -OutputAssembly $probeDll
+    } else {
+        $null = Add-Type -TypeDefinition $nativeSource -Language CSharp -OutputAssembly $probeDll
+    }
 }
 try { $null = Add-Type -Path $probeDll } catch {
-    $null = Add-Type -TypeDefinition $nativeSource -Language CSharp
+    if ($probeRefs.Count -gt 0) {
+        $null = Add-Type -TypeDefinition $nativeSource -Language CSharp -ReferencedAssemblies $probeRefs
+    } else {
+        $null = Add-Type -TypeDefinition $nativeSource -Language CSharp
+    }
 }
 $null = [DshProbe]::BecomeDpiAware()
 }
