@@ -174,12 +174,38 @@ public static class DshOvCursor {
         return br;
     }
 
+    static void DrawSoftRadial(Graphics g, float cx, float cy, float radius, Color color, int peakAlpha) {
+        using (var circle = new GraphicsPath()) {
+            circle.AddEllipse(cx - radius, cy - radius, radius * 2f, radius * 2f);
+            using (var pgb = new PathGradientBrush(circle)) {
+                pgb.CenterPoint = new PointF(cx, cy);
+                pgb.CenterColor = Color.FromArgb(peakAlpha, color);
+                pgb.SurroundColors = new Color[] { Color.FromArgb(0, color) };
+                var blend = new Blend(8);
+                for (int i = 0; i < 8; i++) {
+                    float p = i / 7f;
+                    float d = 1f - p;
+                    blend.Positions[i] = p;
+                    blend.Factors[i] = (i == 0) ? 0f : (float)Math.Exp(-(d / 0.44) * (d / 0.44));
+                }
+                pgb.Blend = blend;
+                g.FillPath(pgb, circle);
+            }
+        }
+    }
+
     static void DrawDart(Graphics g, bool handAccent) {
-        // 75% scaled Antigravity dart centered at tip (9, 9) inside a 48x48 canvas so
-        // the colorful outer rainbow glow blooms freely with zero bitmap edge clipping.
+        // 75% scaled Antigravity dart centered at tip (18, 18) inside a 64x64 canvas so
+        // the deeply feathered rainbow mist fades smoothly to 0 alpha without any edge clip.
         var rootState = g.Save();
-        g.TranslateTransform(9f, 9f);
-        g.ScaleTransform(0.89f, 0.89f);
+        g.TranslateTransform(18f, 18f);
+        g.ScaleTransform(0.88f, 0.88f);
+
+        // Wide Gaussian 4-color ambient mist behind the pointer (no outline feel).
+        DrawSoftRadial(g,  3.5f,  2.5f, 16.5f, Color.FromArgb(248,  72,  58), 52);  // Red mist near tip
+        DrawSoftRadial(g,  5.5f, 14.5f, 17.0f, Color.FromArgb(255, 198,  22), 48);  // Yellow mist left-low
+        DrawSoftRadial(g, 11.5f, 19.5f, 17.0f, Color.FromArgb( 46, 204, 104), 48);  // Green mist bottom
+        DrawSoftRadial(g, 16.5f, 11.5f, 18.0f, Color.FromArgb( 62, 138, 255), 58);  // Blue mist right
 
         using (var dart = new GraphicsPath()) {
             dart.AddLine(0f, 0f, 20.5f, 11.2f);
@@ -190,12 +216,15 @@ public static class DshOvCursor {
             dart.AddLine(4.7f, 21.4f, 0f, 0f);
             dart.CloseFigure();
 
-            // Layered colorful Google 4-color outer glow wrapping the entire pointer.
-            float[] glowWidths = new float[] { 9.5f, 6.2f, 3.6f };
-            int[] glowAlphas   = new int[]   { 44,   92,   168  };
-            for (int i = 0; i < glowWidths.Length; i++) {
-                using (var gb = MakeGoogleBrush(new PointF(-2f, -2f), new PointF(22f, 23f), glowAlphas[i]))
-                using (var gp = new Pen(gb, glowWidths[i])) {
+            // 14-layer Gaussian feathered rainbow aura (smooth misty falloff, zero hard border).
+            int layers = 14;
+            for (int i = 0; i < layers; i++) {
+                float u = i / (float)(layers - 1);          // 0 = widest/faintest, 1 = tightest
+                float w = 22.0f * (1f - u) + 2.2f * u;
+                double falloff = Math.Exp(-Math.Pow((1.0 - u) / 0.56, 2.0));
+                int a = Math.Max(2, (int)Math.Round(24.0 * falloff));
+                using (var gb = MakeGoogleBrush(new PointF(-4f, -4f), new PointF(24f, 25f), a))
+                using (var gp = new Pen(gb, w)) {
                     gp.LineJoin = LineJoin.Round;
                     gp.StartCap = gp.EndCap = LineCap.Round;
                     g.DrawPath(gp, dart);
@@ -213,7 +242,7 @@ public static class DshOvCursor {
             }
 
             // Crisp dark-obsidian contour + delicate inner light ridge.
-            using (var outer = new Pen(Color.FromArgb(240, 20, 24, 36), 1.35f)) {
+            using (var outer = new Pen(Color.FromArgb(235, 20, 24, 36), 1.3f)) {
                 outer.LineJoin = LineJoin.Round;
                 g.DrawPath(outer, dart);
             }
@@ -224,18 +253,14 @@ public static class DshOvCursor {
 
         // Tiny glowing Gemini 4-point sparkle badge tucked in the bottom-right corner.
         float sx = 18.8f, sy = 19.2f, r = handAccent ? 4.8f : 4.2f;
+        DrawSoftRadial(g, sx, sy, 9.5f, Color.FromArgb(140, 178, 255), 65);
         using (var star = new GraphicsPath()) {
             star.AddBezier(sx, sy - r, sx, sy - r * 0.32f, sx + r * 0.32f, sy, sx + r, sy);
             star.AddBezier(sx + r, sy, sx + r * 0.32f, sy, sx, sy + r * 0.32f, sx, sy + r);
             star.AddBezier(sx, sy + r, sx, sy + r * 0.32f, sx - r * 0.32f, sy, sx - r, sy);
             star.AddBezier(sx - r, sy, sx - r * 0.32f, sy, sx, sy - r * 0.32f, sx, sy - r);
             star.CloseFigure();
-            using (var sg = MakeGoogleBrush(new PointF(sx - r, sy - r), new PointF(sx + r, sy + r), 140))
-            using (var sp = new Pen(sg, 3.2f)) {
-                sp.LineJoin = LineJoin.Round;
-                g.DrawPath(sp, star);
-            }
-            using (var halo = new Pen(Color.FromArgb(210, 20, 24, 36), 1.35f)) {
+            using (var halo = new Pen(Color.FromArgb(200, 20, 24, 36), 1.25f)) {
                 halo.LineJoin = LineJoin.Round;
                 g.DrawPath(halo, star);
             }
@@ -248,26 +273,32 @@ public static class DshOvCursor {
     }
 
     static void DrawIBeam(Graphics g) {
-        // 75% scaled I-beam centered at (24, 24) on the 48x48 canvas with soft colorful glow.
+        // 75% scaled I-beam centered at (32, 32) on the 64x64 canvas with soft feathered mist.
+        DrawSoftRadial(g, 32f, 32f, 18f, Color.FromArgb(110, 152, 255), 55);
         using (var beam = new GraphicsPath()) {
-            beam.AddLine(24f, 15f, 24f, 33f);
+            beam.AddLine(32f, 23f, 32f, 41f);
             beam.StartFigure();
-            beam.AddBezier(20f, 14.2f, 22.4f, 14.2f, 24f, 15f, 24f, 16.5f);
-            beam.AddBezier(24f, 16.5f, 24f, 15f, 25.6f, 14.2f, 28f, 14.2f);
+            beam.AddBezier(28f, 22.2f, 30.4f, 22.2f, 32f, 23f, 32f, 24.5f);
+            beam.AddBezier(32f, 24.5f, 32f, 23f, 33.6f, 22.2f, 36f, 22.2f);
             beam.StartFigure();
-            beam.AddBezier(20f, 33.8f, 22.4f, 33.8f, 24f, 33f, 24f, 31.5f);
-            beam.AddBezier(24f, 31.5f, 24f, 33f, 25.6f, 33.8f, 28f, 33.8f);
-            using (var gb = MakeGoogleBrush(new PointF(20f, 14f), new PointF(28f, 34f), 95))
-            using (var glow = new Pen(gb, 6.2f)) {
-                glow.StartCap = glow.EndCap = LineCap.Round;
-                g.DrawPath(glow, beam);
+            beam.AddBezier(28f, 41.8f, 30.4f, 41.8f, 32f, 41f, 32f, 39.5f);
+            beam.AddBezier(32f, 39.5f, 32f, 41f, 33.6f, 41.8f, 36f, 41.8f);
+            for (int i = 0; i < 10; i++) {
+                float u = i / 9f;
+                float w = 16.0f * (1f - u) + 3.0f * u;
+                int a = Math.Max(2, (int)Math.Round(22.0 * Math.Exp(-Math.Pow((1.0 - u) / 0.55, 2.0))));
+                using (var gb = MakeGoogleBrush(new PointF(26f, 20f), new PointF(38f, 44f), a))
+                using (var glow = new Pen(gb, w)) {
+                    glow.StartCap = glow.EndCap = LineCap.Round;
+                    g.DrawPath(glow, beam);
+                }
             }
-            using (var outline = new Pen(Color.FromArgb(240, 20, 24, 36), 3.2f)) {
+            using (var outline = new Pen(Color.FromArgb(235, 20, 24, 36), 3.1f)) {
                 outline.StartCap = outline.EndCap = LineCap.Round;
                 g.DrawPath(outline, beam);
             }
-            using (var face = MakeGoogleBrush(new PointF(24f, 14f), new PointF(24f, 34f), 255))
-            using (var pen = new Pen(face, 1.6f)) {
+            using (var face = MakeGoogleBrush(new PointF(32f, 22f), new PointF(32f, 42f), 255))
+            using (var pen = new Pen(face, 1.55f)) {
                 pen.StartCap = pen.EndCap = LineCap.Round;
                 g.DrawPath(pen, beam);
             }
@@ -280,7 +311,7 @@ public static class DshOvCursor {
             EnsureExitHook();
             try {
                 int baseSize = Math.Max(32, GetSystemMetrics(13));
-                int size = (int)Math.Round(baseSize * 1.45);
+                int size = (int)Math.Round(baseSize * 1.95);
                 uint[] roles = new uint[] { 32512u, 32649u, 32513u, 32650u };
                 foreach (uint role in roles) {
                     using (var bmp = new Bitmap(size, size, PixelFormat.Format32bppArgb)) {
@@ -288,7 +319,7 @@ public static class DshOvCursor {
                             g.Clear(Color.Transparent);
                             g.SmoothingMode = SmoothingMode.AntiAlias;
                             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                            g.ScaleTransform(size / 48f, size / 48f);
+                            g.ScaleTransform(size / 64f, size / 64f);
                             if (role == 32513u) DrawIBeam(g);
                             else DrawDart(g, role == 32649u);
                         }
@@ -298,8 +329,8 @@ public static class DshOvCursor {
                         try {
                             var info = new IconInfo();
                             info.fIcon = false;
-                            info.xHotspot = (uint)Math.Round((role == 32513u ? 24f : 9f) * size / 48f);
-                            info.yHotspot = (uint)Math.Round((role == 32513u ? 24f : 9f) * size / 48f);
+                            info.xHotspot = (uint)Math.Round((role == 32513u ? 32f : 18f) * size / 64f);
+                            info.yHotspot = (uint)Math.Round((role == 32513u ? 32f : 18f) * size / 64f);
                             info.hbmColor = hColor;
                             info.hbmMask = hMask;
                             hCur = CreateIconIndirect(ref info);
